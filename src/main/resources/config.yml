@@ -1,0 +1,73 @@
+# Local Ollama server used for chat and embeddings.
+ollama:
+  base-url: "http://10.10.15.145:11434"
+  chat-model: "qwen3:14b"
+  embedding-model: "nomic-embed-text"
+  think: false
+  connect-timeout-ms: 3000
+  request-timeout-ms: 45000
+  temperature: 0.7
+  max-output-tokens: 256
+  max-context-tokens: 4096
+  max-prompt-chars: 12000
+  keep-alive: "10m"
+
+queue:
+  max-active-generations: 1
+  max-queued-generations: 8
+
+conversation:
+  timeout-seconds: 45
+  max-distance: 8.0
+  player-cooldown-ms: 1500
+  max-history-turns: 12
+  max-retrieved-memories: 6
+  memory-similarity-threshold: 0.35
+  bystanders-hear: false
+  cancel-vanilla-chat: true
+  look-at-player: true
+  pause-navigation: true
+
+follow:
+  duration-seconds: 8
+  max-distance: 10.0
+
+memory:
+  database-file: "memory.db"
+  summarize-after-turns: 16
+  summarize-keep-recent-turns: 6
+  summarize-interval-seconds: 20
+
+# Used when an NPC binding does not override allowed actions or emotes.
+defaults:
+  allowed-actions:
+    - none
+    - look_at_player
+    - walk_to
+    - follow
+    - emote
+    - give_info
+  emotes:
+    wave:
+      swing: true
+      sound: entity.villager.yes
+      particle: HEART
+    nod:
+      swing: false
+      sound: entity.villager.trade
+      particle: HAPPY_VILLAGER
+
+fallback-lines:
+  - "Give me a moment, I lost my train of thought."
+  - "The words are not coming to me just now."
+  - "Ask me again in a little while."
+  - "I need a second to gather myself."
+
+messages:
+  session-started: "<gray>You begin talking with <white>{npc}</white>.</gray>"
+  session-ended: "<gray>The conversation with <white>{npc}</white> ends.</gray>"
+  npc-busy: "<gray>{npc} is already speaking with someone else.</gray>"
+  too-far: "<gray>You are too far away to keep talking with <white>{npc}</white>.</gray>"
+  no-npc: "<gray>No cit2ai NPC is nearby. Right-click one, or stand closer.</gray>"
+  cooldown: "<gray>Wait a moment before speaking again.</gray>"
+  thinking: "<dark_gray>{npc} is considering a reply...</dark_gray>"

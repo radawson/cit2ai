@@ -1,0 +1,423 @@
+package net.cit2ai.command;
+
+import net.cit2ai.Cit2AiPlugin;
+import net.cit2ai.api.ChatTurn;
+import net.cit2ai.api.MemoryRecord;
+import net.cit2ai.citizens.Cit2AiTrait;
+import net.cit2ai.personality.NpcBinding;
+import net.cit2ai.personality.PersonalityLibrary;
+import net.citizensnpcs.api.CitizensAPI;
+import net.citizensnpcs.api.npc.NPC;
+import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Player;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
+    private static final List<String> SUBCOMMANDS = List.of(
+            "create", "assign", "personality", "personalities", "attach", "detach",
+            "reload", "list", "inspect", "memory", "status", "help"
+    );
+
+    private final Cit2AiPlugin plugin;
+
+    public Cit2AiCommand(Cit2AiPlugin plugin) {
+        this.plugin = plugin;
+    }
+
+    @Override
+    public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
+        if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
+            sendHelp(sender);
+            return true;
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        return switch (sub) {
+            case "create" -> create(sender, args);
+            case "assign", "personality" -> assign(sender, args);
+            case "personalities" -> personalities(sender);
+            case "attach" -> attach(sender, args);
+            case "detach" -> detach(sender, args);
+            case "reload" -> reload(sender);
+            case "list" -> list(sender);
+            case "inspect" -> inspect(sender, args);
+            case "memory" -> memory(sender, args);
+            case "status" -> status(sender);
+            default -> {
+                sender.sendMessage("Unknown subcommand. Use /cit2ai help.");
+                yield true;
+            }
+        };
+    }
+
+    private boolean create(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("cit2ai.admin.create")) {
+            sender.sendMessage("You cannot create cit2ai NPCs.");
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Only players can create NPCs at their location.");
+            return true;
+        }
+        if (args.length < 3) {
+            sender.sendMessage("Usage: /cit2ai create <npcName> <personality> [type]");
+            return true;
+        }
+        String npcName = args[1];
+        String personality = PersonalityLibrary.normalizeName(args[2]);
+        if (!plugin.personalities().exists(personality)) {
+            sender.sendMessage("Unknown personality '" + personality + "'. Use /cit2ai personalities.");
+            return true;
+        }
+        EntityType type = EntityType.PLAYER;
+        if (args.length >= 4) {
+            try {
+                type = EntityType.valueOf(args[3].toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ex) {
+                sender.sendMessage("Unknown entity type: " + args[3]);
+                return true;
+            }
+        }
+        NPC npc = CitizensAPI.getNPCRegistry().createNPC(type, npcName);
+        npc.spawn(player.getLocation());
+        npc.getOrAddTrait(Cit2AiTrait.class).setPersonality(personality);
+        NpcBinding binding = NpcBinding.create(npc.getUniqueId(), personality, npcName);
+        plugin.bindings().save(binding);
+        sender.sendMessage("Created " + npcName + " with personality " + personality + " (id " + npc.getId() + ").");
+        return true;
+    }
+
+    private boolean assign(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("cit2ai.admin.assign")) {
+            sender.sendMessage("You cannot assign personalities.");
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("Usage: /cit2ai " + args[0] + " <personality> [npcId|name]");
+            return true;
+        }
+        String personality = PersonalityLibrary.normalizeName(args[1]);
+        if (!plugin.personalities().exists(personality)) {
+            sender.sendMessage("Unknown personality '" + personality + "'. Use /cit2ai personalities.");
+            return true;
+        }
+        NPC npc = resolveNpc(sender, args.length >= 3 ? args[2] : null);
+        if (npc == null) {
+            sender.sendMessage("Select an NPC, or pass an NPC id or name.");
+            return true;
+        }
+        Cit2AiTrait trait = npc.getOrAddTrait(Cit2AiTrait.class);
+        trait.setPersonality(personality);
+        NpcBinding binding = plugin.bindings().getOrCreate(npc.getUniqueId(), npc.getName());
+        binding.setPersonality(personality);
+        if (binding.displayName().isBlank()) {
+            binding.setDisplayName(npc.getName());
+        }
+        plugin.bindings().save(binding);
+        sender.sendMessage("Assigned personality " + personality + " to " + npc.getName() + ".");
+        return true;
+    }
+
+    private boolean personalities(CommandSender sender) {
+        if (!sender.hasPermission("cit2ai.admin.inspect") && !sender.hasPermission("cit2ai.admin")) {
+            sender.sendMessage("You cannot list personalities.");
+            return true;
+        }
+        List<String> names = plugin.personalities().names();
+        if (names.isEmpty()) {
+            sender.sendMessage("No personality files found in plugins/cit2ai/personalities.");
+            return true;
+        }
+        sender.sendMessage("Personalities: " + String.join(", ", names));
+        return true;
+    }
+
+    private boolean attach(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("cit2ai.admin.assign")) {
+            sender.sendMessage("You cannot attach the cit2ai trait.");
+            return true;
+        }
+        NPC npc = resolveNpc(sender, args.length >= 2 ? args[1] : null);
+        if (npc == null) {
+            sender.sendMessage("Select an NPC, or pass an NPC id or name.");
+            return true;
+        }
+        npc.getOrAddTrait(Cit2AiTrait.class);
+        plugin.bindings().save(plugin.bindings().getOrCreate(npc.getUniqueId(), npc.getName()));
+        sender.sendMessage("Attached cit2ai to " + npc.getName() + ". Assign a personality with /cit2ai assign <name>.");
+        return true;
+    }
+
+    private boolean detach(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("cit2ai.admin.assign")) {
+            sender.sendMessage("You cannot detach the cit2ai trait.");
+            return true;
+        }
+        NPC npc = resolveNpc(sender, args.length >= 2 ? args[1] : null);
+        if (npc == null) {
+            sender.sendMessage("Select an NPC, or pass an NPC id or name.");
+            return true;
+        }
+        plugin.conversations().endSessionsForNpc(npc.getUniqueId());
+        npc.removeTrait(Cit2AiTrait.class);
+        plugin.bindings().delete(npc.getUniqueId());
+        sender.sendMessage("Detached cit2ai from " + npc.getName() + ".");
+        return true;
+    }
+
+    private boolean reload(CommandSender sender) {
+        if (!sender.hasPermission("cit2ai.admin.reload")) {
+            sender.sendMessage("You cannot reload cit2ai.");
+            return true;
+        }
+        plugin.reloadPlugin();
+        sender.sendMessage("Reloaded cit2ai config, personality files, and NPC bindings.");
+        return true;
+    }
+
+    private boolean list(CommandSender sender) {
+        if (!sender.hasPermission("cit2ai.admin.inspect")) {
+            sender.sendMessage("You cannot list cit2ai NPCs.");
+            return true;
+        }
+        List<String> lines = new ArrayList<>();
+        for (NPC npc : CitizensAPI.getNPCRegistry()) {
+            if (!npc.hasTrait(Cit2AiTrait.class)) {
+                continue;
+            }
+            String personality = plugin.profileFor(npc).personalityName();
+            lines.add(npc.getId() + " " + npc.getName() + " [" + (personality.isBlank() ? "unassigned" : personality) + "]");
+        }
+        sender.sendMessage(lines.isEmpty() ? "No cit2ai NPCs." : String.join("\n", lines));
+        return true;
+    }
+
+    private boolean inspect(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("cit2ai.admin.inspect")) {
+            sender.sendMessage("You cannot inspect cit2ai NPCs.");
+            return true;
+        }
+        NPC npc = resolveNpc(sender, args.length >= 2 ? args[1] : null);
+        if (npc == null) {
+            sender.sendMessage("Select an NPC, or pass an NPC id or name.");
+            return true;
+        }
+        var profile = plugin.profileFor(npc);
+        sender.sendMessage("NPC " + npc.getName() + " (" + npc.getUniqueId() + ")");
+        sender.sendMessage("Personality: " + (profile.personalityName().isBlank() ? "unassigned" : profile.personalityName()));
+        sender.sendMessage("Waypoints: " + (profile.waypoints().isEmpty() ? "none" : String.join(", ", profile.waypoints().keySet())));
+        sender.sendMessage("World facts: " + plugin.memory().listWorldFacts(npc.getUniqueId()).size());
+        if (args.length >= 3) {
+            Player player = Bukkit.getPlayerExact(args[2]);
+            UUID playerId = player != null ? player.getUniqueId() : parseUuid(args[2]);
+            if (playerId == null) {
+                sender.sendMessage("Unknown player.");
+                return true;
+            }
+            sender.sendMessage("Turns: " + plugin.memory().turnCount(npc.getUniqueId(), playerId));
+            plugin.memory().relationshipNote(npc.getUniqueId(), playerId)
+                    .ifPresent(note -> sender.sendMessage("Relationship: " + note));
+            for (MemoryRecord record : plugin.memory().listPlayerMemories(npc.getUniqueId(), playerId)) {
+                sender.sendMessage("- " + record.content());
+            }
+        }
+        return true;
+    }
+
+    private boolean memory(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("cit2ai.admin.memory")) {
+            sender.sendMessage("You cannot manage memories.");
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("Usage: /cit2ai memory <list|clear> ...");
+            return true;
+        }
+        String action = args[1].toLowerCase(Locale.ROOT);
+        if (action.equals("list")) {
+            NPC npc = resolveNpc(sender, args.length >= 3 ? args[2] : null);
+            if (npc == null) {
+                sender.sendMessage("Select an NPC, or pass an NPC id or name.");
+                return true;
+            }
+            sender.sendMessage("World facts for " + npc.getName() + ":");
+            for (MemoryRecord record : plugin.memory().listWorldFacts(npc.getUniqueId())) {
+                sender.sendMessage("- " + record.content());
+            }
+            if (args.length >= 4) {
+                Player player = Bukkit.getPlayerExact(args[3]);
+                UUID playerId = player != null ? player.getUniqueId() : parseUuid(args[3]);
+                if (playerId == null) {
+                    sender.sendMessage("Unknown player.");
+                    return true;
+                }
+                sender.sendMessage("Player memories:");
+                for (MemoryRecord record : plugin.memory().listPlayerMemories(npc.getUniqueId(), playerId)) {
+                    sender.sendMessage("- " + record.content());
+                }
+                sender.sendMessage("Recent turns:");
+                for (ChatTurn turn : plugin.memory().recentTurns(npc.getUniqueId(), playerId, 8)) {
+                    sender.sendMessage(turn.role() + ": " + turn.content());
+                }
+            }
+            return true;
+        }
+        if (action.equals("clear") && args.length >= 4) {
+            if (args[2].equalsIgnoreCase("player")) {
+                Player player = Bukkit.getPlayerExact(args[3]);
+                UUID playerId = player != null ? player.getUniqueId() : parseUuid(args[3]);
+                if (playerId == null) {
+                    sender.sendMessage("Unknown player.");
+                    return true;
+                }
+                plugin.memory().clearPlayer(playerId);
+                sender.sendMessage("Cleared memories for player " + args[3] + ".");
+                return true;
+            }
+            if (args[2].equalsIgnoreCase("npc")) {
+                NPC npc = resolveNpc(sender, args[3]);
+                if (npc == null) {
+                    sender.sendMessage("Unknown NPC.");
+                    return true;
+                }
+                plugin.memory().clearNpc(npc.getUniqueId());
+                sender.sendMessage("Cleared memories for NPC " + npc.getName() + ".");
+                return true;
+            }
+        }
+        sender.sendMessage("Usage: /cit2ai memory list [npc] [player] | /cit2ai memory clear player <player> | /cit2ai memory clear npc <npc>");
+        return true;
+    }
+
+    private boolean status(CommandSender sender) {
+        if (!sender.hasPermission("cit2ai.admin.inspect")) {
+            sender.sendMessage("You cannot view cit2ai status.");
+            return true;
+        }
+        sender.sendMessage("Ollama: " + plugin.settings().ollamaBaseUrl()
+                + " chat=" + plugin.brain().chatModel()
+                + " embed=" + plugin.brain().embeddingModel());
+        sender.sendMessage("Reachable: " + plugin.brain().isReachable()
+                + " busy=" + plugin.brain().isBusy()
+                + " queued=" + plugin.brain().queuedGenerations());
+        sender.sendMessage("Active conversations: " + plugin.sessions().activeSessions().size());
+        sender.sendMessage("Personalities: " + plugin.personalities().names().size());
+        return true;
+    }
+
+    private void sendHelp(CommandSender sender) {
+        sender.sendMessage("/cit2ai create <npcName> <personality> [type]");
+        sender.sendMessage("/cit2ai assign <personality> [npc]");
+        sender.sendMessage("/cit2ai personality <personality> [npc]");
+        sender.sendMessage("/cit2ai personalities");
+        sender.sendMessage("/cit2ai attach|detach [npc]");
+        sender.sendMessage("/cit2ai reload");
+        sender.sendMessage("/cit2ai list|inspect|status");
+        sender.sendMessage("/cit2ai memory list [npc] [player]");
+        sender.sendMessage("/cit2ai memory clear player <player>");
+        sender.sendMessage("/cit2ai memory clear npc <npc>");
+        sender.sendMessage("/talk [message]");
+    }
+
+    private NPC resolveNpc(CommandSender sender, String token) {
+        if (token != null && !token.isBlank()) {
+            try {
+                int id = Integer.parseInt(token);
+                NPC byId = CitizensAPI.getNPCRegistry().getById(id);
+                if (byId != null) {
+                    return byId;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+            UUID uuid = parseUuid(token);
+            if (uuid != null) {
+                NPC byUuid = CitizensAPI.getNPCRegistry().getByUniqueId(uuid);
+                if (byUuid != null) {
+                    return byUuid;
+                }
+            }
+            for (NPC npc : CitizensAPI.getNPCRegistry()) {
+                if (npc.getName().equalsIgnoreCase(token)) {
+                    return npc;
+                }
+            }
+        }
+        if (sender instanceof Player player) {
+            NPC selected = CitizensAPI.getDefaultNPCSelector().getSelected(player);
+            if (selected != null) {
+                return selected;
+            }
+            return plugin.conversations().findNearby(player);
+        }
+        return null;
+    }
+
+    private static UUID parseUuid(String raw) {
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    @Override
+    public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
+        if (args.length == 1) {
+            return prefix(SUBCOMMANDS, args[0]);
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (args.length == 2 && (sub.equals("assign") || sub.equals("personality"))) {
+            return prefix(plugin.personalities().names(), args[1]);
+        }
+        if (args.length == 3 && sub.equals("create")) {
+            return prefix(plugin.personalities().names(), args[2]);
+        }
+        if (args.length == 4 && sub.equals("create")) {
+            return prefix(Arrays.stream(EntityType.values()).map(type -> type.name().toLowerCase(Locale.ROOT)).toList(), args[3]);
+        }
+        if (args.length == 2 && List.of("attach", "detach", "inspect").contains(sub)) {
+            return prefix(npcNames(), args[1]);
+        }
+        if (args.length == 3 && (sub.equals("assign") || sub.equals("personality") || sub.equals("inspect"))) {
+            return prefix(npcNames(), args[2]);
+        }
+        if (args.length == 2 && sub.equals("memory")) {
+            return prefix(List.of("list", "clear"), args[1]);
+        }
+        if (args.length == 3 && sub.equals("memory") && args[1].equalsIgnoreCase("clear")) {
+            return prefix(List.of("player", "npc"), args[2]);
+        }
+        if (args.length == 3 && sub.equals("memory") && args[1].equalsIgnoreCase("list")) {
+            return prefix(npcNames(), args[2]);
+        }
+        return List.of();
+    }
+
+    private List<String> npcNames() {
+        List<String> names = new ArrayList<>();
+        for (NPC npc : CitizensAPI.getNPCRegistry()) {
+            names.add(npc.getName());
+            names.add(Integer.toString(npc.getId()));
+        }
+        return names;
+    }
+
+    private static List<String> prefix(List<String> options, String token) {
+        String lower = token.toLowerCase(Locale.ROOT);
+        return options.stream()
+                .filter(option -> option.toLowerCase(Locale.ROOT).startsWith(lower))
+                .collect(Collectors.toList());
+    }
+}

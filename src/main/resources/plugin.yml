@@ -1,0 +1,44 @@
+name: cit2ai
+version: '${version}'
+main: net.cit2ai.Cit2AiPlugin
+description: Citizens NPCs that hold in-character conversations through a local Ollama server.
+author: Rick Dawson
+api-version: '26.3'
+depend: [Citizens]
+commands:
+  cit2ai:
+    description: Create, assign, and manage conversational Citizens NPCs.
+    usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status>
+    permission: cit2ai.admin
+  talk:
+    description: Start or continue a conversation with a nearby cit2ai NPC.
+    usage: /talk [message]
+    permission: cit2ai.talk
+permissions:
+  cit2ai.talk:
+    description: Talk with cit2ai Citizens NPCs.
+    default: true
+  cit2ai.admin:
+    description: Full cit2ai administration.
+    default: op
+    children:
+      cit2ai.admin.create: true
+      cit2ai.admin.assign: true
+      cit2ai.admin.reload: true
+      cit2ai.admin.memory: true
+      cit2ai.admin.inspect: true
+  cit2ai.admin.create:
+    description: Create a Citizens NPC already bound to a personality.
+    default: op
+  cit2ai.admin.assign:
+    description: Attach the cit2ai trait and assign or swap a personality.
+    default: op
+  cit2ai.admin.reload:
+    description: Reload cit2ai configuration, personality text files, and NPC bindings.
+    default: op
+  cit2ai.admin.memory:
+    description: Inspect or clear stored NPC and player memories.
+    default: op
+  cit2ai.admin.inspect:
+    description: List cit2ai NPCs and inspect conversation state.
+    default: op
