@@ -5,9 +5,11 @@ import net.cit2ai.api.MemoryStore;
 import net.cit2ai.config.PluginSettings;
 import net.cit2ai.ollama.OllamaBrainProvider;
 import net.cit2ai.ollama.OllamaClient;
+import net.cit2ai.storage.SqlMemoryStore;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -16,13 +18,21 @@ public final class MemorySummarizer {
     private final OllamaBrainProvider brain;
     private final PluginSettings settings;
     private final Logger logger;
+    private final Consumer<Runnable> storageWrites;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
-    public MemorySummarizer(MemoryStore memoryStore, OllamaBrainProvider brain, PluginSettings settings, Logger logger) {
+    public MemorySummarizer(
+            MemoryStore memoryStore,
+            OllamaBrainProvider brain,
+            PluginSettings settings,
+            Logger logger,
+            Consumer<Runnable> storageWrites
+    ) {
         this.memoryStore = memoryStore;
         this.brain = brain;
         this.settings = settings;
         this.logger = logger;
+        this.storageWrites = storageWrites == null ? Runnable::run : storageWrites;
     }
 
     public void tick() {
@@ -47,18 +57,37 @@ public final class MemorySummarizer {
         );
         brain.queue().submit(() -> brain.client().chatPlain(messages))
                 .whenComplete((summary, error) -> {
-                    try {
-                        if (error != null || summary == null || summary.isBlank()) {
-                            if (error != null) {
-                                logger.log(Level.FINE, "Conversation summary skipped", error);
-                            }
-                            return;
+                    if (error != null || summary == null || summary.isBlank()) {
+                        if (error != null) {
+                            logger.log(Level.FINE, "Conversation summary skipped", error);
                         }
-                        String cleaned = summary.trim();
-                        memoryStore.saveSummary(key.npcId(), key.playerId(), cleaned);
-                        memoryStore.saveRelationshipNote(key.npcId(), key.playerId(), cleaned);
-                        memoryStore.pruneTurns(key.npcId(), key.playerId(), settings.summarizeKeepRecentTurns());
-                    } finally {
+                        running.set(false);
+                        return;
+                    }
+                    String cleaned = summary.trim();
+                    try {
+                        storageWrites.accept(() -> {
+                            try {
+                                if (memoryStore instanceof SqlMemoryStore sqlStore) {
+                                    sqlStore.saveSummaryAndPrune(
+                                            key.npcId(),
+                                            key.playerId(),
+                                            cleaned,
+                                            settings.summarizeKeepRecentTurns()
+                                    );
+                                } else {
+                                    memoryStore.saveSummary(key.npcId(), key.playerId(), cleaned);
+                                    memoryStore.saveRelationshipNote(key.npcId(), key.playerId(), cleaned);
+                                    memoryStore.pruneTurns(key.npcId(), key.playerId(), settings.summarizeKeepRecentTurns());
+                                }
+                            } catch (RuntimeException ex) {
+                                logger.log(Level.SEVERE, "Failed to store conversation summary", ex);
+                            } finally {
+                                running.set(false);
+                            }
+                        });
+                    } catch (RuntimeException ex) {
+                        logger.log(Level.SEVERE, "Unable to queue conversation summary write", ex);
                         running.set(false);
                     }
                 });

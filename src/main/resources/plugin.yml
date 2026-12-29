@@ -34,7 +34,7 @@ permissions:
     description: Attach the cit2ai trait and assign or swap a personality.
     default: op
   cit2ai.admin.reload:
-    description: Reload cit2ai configuration, personality text files, and NPC bindings.
+    description: Reload cit2ai configuration, personality text files, and NPC bindings from SQL.
     default: op
   cit2ai.admin.memory:
     description: Inspect or clear stored NPC and player memories.

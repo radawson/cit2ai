@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * Persistent NPC memory. Player memories stay isolated from shared world facts.
- * Implementations other than SQLite, such as MySQL, can replace this store later.
+ * SQLite is the default backend; MySQL or MariaDB can be selected in config.yml.
  */
 public interface MemoryStore extends AutoCloseable {
     void appendTurn(UUID npcId, UUID playerId, String role, String content);

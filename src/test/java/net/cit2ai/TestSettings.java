@@ -3,6 +3,7 @@ package net.cit2ai;
 import net.cit2ai.api.ActionType;
 import net.cit2ai.config.PluginSettings;
 import net.cit2ai.personality.EmoteDefinition;
+import net.cit2ai.storage.DatabaseSettings;
 
 import java.util.EnumSet;
 import java.util.List;
@@ -52,7 +53,8 @@ public final class TestSettings {
                 "far {npc}",
                 "none",
                 "wait",
-                "thinking {npc}"
+                "thinking {npc}",
+                DatabaseSettings.sqlite("memory.db", "cit2ai_")
         );
     }
 }

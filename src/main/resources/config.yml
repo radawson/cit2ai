@@ -33,10 +33,32 @@ follow:
   max-distance: 10.0
 
 memory:
+  # Kept so older configs still name the SQLite file. Prefer database.sqlite.file.
   database-file: "memory.db"
   summarize-after-turns: 16
   summarize-keep-recent-turns: 6
   summarize-interval-seconds: 20
+
+# Personality text stays in plugins/cit2ai/personalities/*.md and *.txt.
+# NPC bindings, conversation history, memories, embeddings, and summaries live in SQL.
+# sqlite is the zero-config default. mysql also covers MariaDB.
+database:
+  type: sqlite
+  table-prefix: "cit2ai_"
+  sqlite:
+    file: "memory.db"
+  mysql:
+    host: "127.0.0.1"
+    port: 3306
+    database: "minecraft"
+    user: "cit2ai"
+    password: ""
+    pool:
+      maximum-size: 10
+      minimum-idle: 1
+      connection-timeout-ms: 10000
+      idle-timeout-ms: 600000
+      max-lifetime-ms: 1800000
 
 # Used when an NPC binding does not override allowed actions or emotes.
 defaults:

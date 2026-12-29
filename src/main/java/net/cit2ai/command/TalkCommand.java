@@ -24,6 +24,10 @@ public final class TalkCommand implements CommandExecutor {
             player.sendMessage("You cannot talk with these NPCs.");
             return true;
         }
+        if (!plugin.storageReady()) {
+            player.sendMessage("The NPCs are still getting ready. Try again in a moment.");
+            return true;
+        }
         String message = args.length == 0 ? "" : String.join(" ", args);
         plugin.conversations().handleTalkCommand(player, message);
         return true;

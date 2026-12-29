@@ -27,9 +27,12 @@ dependencies {
     }
 
     implementation("org.xerial:sqlite-jdbc:3.55.0.0")
+    implementation("com.zaxxer:HikariCP:6.3.3")
+    implementation("com.mysql:mysql-connector-j:9.4.0")
 
     testImplementation("io.papermc.paper:paper-api:26.3.build.273-stable")
     testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+    testImplementation("org.slf4j:slf4j-simple:2.0.17")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -54,6 +57,8 @@ tasks.shadowJar {
     archiveFileName.set("cit2ai-${project.version}.jar")
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     mergeServiceFiles()
+    relocate("com.zaxxer.hikari", "net.cit2ai.libs.hikari")
+    relocate("com.mysql", "net.cit2ai.libs.mysql")
 }
 
 tasks.build {
