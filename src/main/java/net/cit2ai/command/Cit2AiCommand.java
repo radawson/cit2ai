@@ -90,11 +90,14 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
         }
+        if (!plugin.requireStorage(sender)) {
+            return true;
+        }
         NPC npc = CitizensAPI.getNPCRegistry().createNPC(type, npcName);
         npc.spawn(player.getLocation());
         npc.getOrAddTrait(Cit2AiTrait.class).setPersonality(personality);
         NpcBinding binding = NpcBinding.create(npc.getUniqueId(), personality, npcName);
-        plugin.bindings().save(binding);
+        plugin.saveBinding(binding);
         sender.sendMessage("Created " + npcName + " with personality " + personality + " (id " + npc.getId() + ").");
         return true;
     }
@@ -113,6 +116,9 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("Unknown personality '" + personality + "'. Use /cit2ai personalities.");
             return true;
         }
+        if (!plugin.requireStorage(sender)) {
+            return true;
+        }
         NPC npc = resolveNpc(sender, args.length >= 3 ? args[2] : null);
         if (npc == null) {
             sender.sendMessage("Select an NPC, or pass an NPC id or name.");
@@ -125,7 +131,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         if (binding.displayName().isBlank()) {
             binding.setDisplayName(npc.getName());
         }
-        plugin.bindings().save(binding);
+        plugin.saveBinding(binding);
         sender.sendMessage("Assigned personality " + personality + " to " + npc.getName() + ".");
         return true;
     }
@@ -149,13 +155,16 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("You cannot attach the cit2ai trait.");
             return true;
         }
+        if (!plugin.requireStorage(sender)) {
+            return true;
+        }
         NPC npc = resolveNpc(sender, args.length >= 2 ? args[1] : null);
         if (npc == null) {
             sender.sendMessage("Select an NPC, or pass an NPC id or name.");
             return true;
         }
         npc.getOrAddTrait(Cit2AiTrait.class);
-        plugin.bindings().save(plugin.bindings().getOrCreate(npc.getUniqueId(), npc.getName()));
+        plugin.saveBinding(plugin.bindings().getOrCreate(npc.getUniqueId(), npc.getName()));
         sender.sendMessage("Attached cit2ai to " + npc.getName() + ". Assign a personality with /cit2ai assign <name>.");
         return true;
     }
@@ -165,6 +174,9 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("You cannot detach the cit2ai trait.");
             return true;
         }
+        if (!plugin.requireStorage(sender)) {
+            return true;
+        }
         NPC npc = resolveNpc(sender, args.length >= 2 ? args[1] : null);
         if (npc == null) {
             sender.sendMessage("Select an NPC, or pass an NPC id or name.");
@@ -172,7 +184,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         }
         plugin.conversations().endSessionsForNpc(npc.getUniqueId());
         npc.removeTrait(Cit2AiTrait.class);
-        plugin.bindings().delete(npc.getUniqueId());
+        plugin.deleteBinding(npc.getUniqueId());
         sender.sendMessage("Detached cit2ai from " + npc.getName() + ".");
         return true;
     }
@@ -183,7 +195,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         plugin.reloadPlugin();
-        sender.sendMessage("Reloaded cit2ai config, personality files, and NPC bindings.");
+        sender.sendMessage("Reloaded cit2ai config and personality files. NPC bindings reload from SQL.");
         return true;
     }
 
@@ -209,30 +221,43 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("You cannot inspect cit2ai NPCs.");
             return true;
         }
+        if (!plugin.requireStorage(sender)) {
+            return true;
+        }
         NPC npc = resolveNpc(sender, args.length >= 2 ? args[1] : null);
         if (npc == null) {
             sender.sendMessage("Select an NPC, or pass an NPC id or name.");
             return true;
         }
         var profile = plugin.profileFor(npc);
-        sender.sendMessage("NPC " + npc.getName() + " (" + npc.getUniqueId() + ")");
-        sender.sendMessage("Personality: " + (profile.personalityName().isBlank() ? "unassigned" : profile.personalityName()));
-        sender.sendMessage("Waypoints: " + (profile.waypoints().isEmpty() ? "none" : String.join(", ", profile.waypoints().keySet())));
-        sender.sendMessage("World facts: " + plugin.memory().listWorldFacts(npc.getUniqueId()).size());
+        UUID npcId = npc.getUniqueId();
+        String npcName = npc.getName();
+        UUID playerId = null;
         if (args.length >= 3) {
             Player player = Bukkit.getPlayerExact(args[2]);
-            UUID playerId = player != null ? player.getUniqueId() : parseUuid(args[2]);
+            playerId = player != null ? player.getUniqueId() : parseUuid(args[2]);
             if (playerId == null) {
                 sender.sendMessage("Unknown player.");
                 return true;
             }
-            sender.sendMessage("Turns: " + plugin.memory().turnCount(npc.getUniqueId(), playerId));
-            plugin.memory().relationshipNote(npc.getUniqueId(), playerId)
-                    .ifPresent(note -> sender.sendMessage("Relationship: " + note));
-            for (MemoryRecord record : plugin.memory().listPlayerMemories(npc.getUniqueId(), playerId)) {
-                sender.sendMessage("- " + record.content());
-            }
         }
+        UUID resolvedPlayer = playerId;
+        plugin.replyAsync(sender, () -> {
+            StringBuilder out = new StringBuilder();
+            out.append("NPC ").append(npcName).append(" (").append(npcId).append(")\n");
+            out.append("Personality: ").append(profile.personalityName().isBlank() ? "unassigned" : profile.personalityName()).append("\n");
+            out.append("Waypoints: ").append(profile.waypoints().isEmpty() ? "none" : String.join(", ", profile.waypoints().keySet())).append("\n");
+            out.append("World facts: ").append(plugin.memory().listWorldFacts(npcId).size());
+            if (resolvedPlayer != null) {
+                out.append("\nTurns: ").append(plugin.memory().turnCount(npcId, resolvedPlayer));
+                plugin.memory().relationshipNote(npcId, resolvedPlayer)
+                        .ifPresent(note -> out.append("\nRelationship: ").append(note));
+                for (MemoryRecord record : plugin.memory().listPlayerMemories(npcId, resolvedPlayer)) {
+                    out.append("\n- ").append(record.content());
+                }
+            }
+            return out.toString();
+        });
         return true;
     }
 
@@ -245,6 +270,9 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("Usage: /cit2ai memory <list|clear> ...");
             return true;
         }
+        if (!plugin.requireStorage(sender)) {
+            return true;
+        }
         String action = args[1].toLowerCase(Locale.ROOT);
         if (action.equals("list")) {
             NPC npc = resolveNpc(sender, args.length >= 3 ? args[2] : null);
@@ -252,26 +280,35 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage("Select an NPC, or pass an NPC id or name.");
                 return true;
             }
-            sender.sendMessage("World facts for " + npc.getName() + ":");
-            for (MemoryRecord record : plugin.memory().listWorldFacts(npc.getUniqueId())) {
-                sender.sendMessage("- " + record.content());
-            }
+            UUID npcId = npc.getUniqueId();
+            String npcName = npc.getName();
+            UUID playerId = null;
             if (args.length >= 4) {
                 Player player = Bukkit.getPlayerExact(args[3]);
-                UUID playerId = player != null ? player.getUniqueId() : parseUuid(args[3]);
+                playerId = player != null ? player.getUniqueId() : parseUuid(args[3]);
                 if (playerId == null) {
                     sender.sendMessage("Unknown player.");
                     return true;
                 }
-                sender.sendMessage("Player memories:");
-                for (MemoryRecord record : plugin.memory().listPlayerMemories(npc.getUniqueId(), playerId)) {
-                    sender.sendMessage("- " + record.content());
-                }
-                sender.sendMessage("Recent turns:");
-                for (ChatTurn turn : plugin.memory().recentTurns(npc.getUniqueId(), playerId, 8)) {
-                    sender.sendMessage(turn.role() + ": " + turn.content());
-                }
             }
+            UUID resolvedPlayer = playerId;
+            plugin.replyAsync(sender, () -> {
+                StringBuilder out = new StringBuilder("World facts for ").append(npcName).append(":");
+                for (MemoryRecord record : plugin.memory().listWorldFacts(npcId)) {
+                    out.append("\n- ").append(record.content());
+                }
+                if (resolvedPlayer != null) {
+                    out.append("\nPlayer memories:");
+                    for (MemoryRecord record : plugin.memory().listPlayerMemories(npcId, resolvedPlayer)) {
+                        out.append("\n- ").append(record.content());
+                    }
+                    out.append("\nRecent turns:");
+                    for (ChatTurn turn : plugin.memory().recentTurns(npcId, resolvedPlayer, 8)) {
+                        out.append("\n").append(turn.role()).append(": ").append(turn.content());
+                    }
+                }
+                return out.toString();
+            });
             return true;
         }
         if (action.equals("clear") && args.length >= 4) {
@@ -282,8 +319,11 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage("Unknown player.");
                     return true;
                 }
-                plugin.memory().clearPlayer(playerId);
-                sender.sendMessage("Cleared memories for player " + args[3] + ".");
+                String label = args[3];
+                plugin.replyAsync(sender, () -> {
+                    plugin.memory().clearPlayer(playerId);
+                    return "Cleared memories for player " + label + ".";
+                });
                 return true;
             }
             if (args[2].equalsIgnoreCase("npc")) {
@@ -292,8 +332,12 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage("Unknown NPC.");
                     return true;
                 }
-                plugin.memory().clearNpc(npc.getUniqueId());
-                sender.sendMessage("Cleared memories for NPC " + npc.getName() + ".");
+                UUID npcId = npc.getUniqueId();
+                String npcName = npc.getName();
+                plugin.replyAsync(sender, () -> {
+                    plugin.memory().clearNpc(npcId);
+                    return "Cleared memories for NPC " + npcName + ".";
+                });
                 return true;
             }
         }
@@ -314,6 +358,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
                 + " queued=" + plugin.brain().queuedGenerations());
         sender.sendMessage("Active conversations: " + plugin.sessions().activeSessions().size());
         sender.sendMessage("Personalities: " + plugin.personalities().names().size());
+        sender.sendMessage("Storage: " + (plugin.storageReady() ? plugin.settings().database().describe() : "starting"));
         return true;
     }
 

@@ -14,17 +14,22 @@ import net.cit2ai.conversation.ConversationService;
 import net.cit2ai.listener.ConversationChatListener;
 import net.cit2ai.listener.PlayerSessionListener;
 import net.cit2ai.memory.MemorySummarizer;
-import net.cit2ai.memory.SqliteMemoryStore;
 import net.cit2ai.ollama.OllamaBrainProvider;
 import net.cit2ai.personality.NpcBinding;
 import net.cit2ai.personality.NpcBindingStore;
 import net.cit2ai.personality.NpcProfile;
 import net.cit2ai.personality.Personality;
 import net.cit2ai.personality.PersonalityLibrary;
+import net.cit2ai.storage.DatabasePool;
+import net.cit2ai.storage.LegacyMigrator;
+import net.cit2ai.storage.SchemaInstaller;
+import net.cit2ai.storage.SqlMemoryStore;
+import net.cit2ai.storage.StorageExecutor;
 import net.citizensnpcs.api.CitizensAPI;
 import net.citizensnpcs.api.npc.NPC;
 import net.citizensnpcs.api.trait.TraitInfo;
 import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -35,18 +40,25 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
 
 public final class Cit2AiPlugin extends JavaPlugin {
     private PluginSettings settings;
     private PersonalityLibrary personalities;
     private NpcBindingStore bindings;
-    private SqliteMemoryStore memory;
+    private SqlMemoryStore memory;
+    private DatabasePool pool;
+    private StorageExecutor storage;
     private OllamaBrainProvider brain;
     private ConversationRegistry sessions;
     private ConversationService conversations;
     private NpcMotionController motion;
     private SafeNpcActionExecutor actions;
     private MemorySummarizer summarizer;
+    private final AtomicBoolean storageReady = new AtomicBoolean(false);
 
     @Override
     public void onEnable() {
@@ -55,7 +67,6 @@ public final class Cit2AiPlugin extends JavaPlugin {
         Path data = getDataFolder().toPath();
         try {
             Files.createDirectories(data.resolve("personalities"));
-            Files.createDirectories(data.resolve("npcs"));
             copyDefaultPersonality("personalities/blacksmith.txt");
             copyDefaultPersonality("personalities/tavernkeeper.md");
         } catch (IOException ex) {
@@ -64,18 +75,14 @@ public final class Cit2AiPlugin extends JavaPlugin {
 
         this.personalities = new PersonalityLibrary(data.resolve("personalities"));
         this.personalities.reload();
-        this.bindings = new NpcBindingStore(data.resolve("npcs"));
-        this.bindings.reload();
-        this.memory = new SqliteMemoryStore(data.resolve(settings.databaseFile()));
+        this.storage = new StorageExecutor();
         this.brain = new OllamaBrainProvider(settings);
         this.sessions = new ConversationRegistry(Clock.systemUTC(), Duration.ofSeconds(settings.conversationTimeoutSeconds()));
         this.motion = new NpcMotionController(settings);
         this.actions = new SafeNpcActionExecutor(this);
         this.conversations = new ConversationService(this);
-        this.summarizer = new MemorySummarizer(memory, brain, settings, getLogger());
 
         Bukkit.getServicesManager().register(AiBrainProvider.class, brain, this, ServicePriority.Normal);
-        Bukkit.getServicesManager().register(MemoryStore.class, memory, this, ServicePriority.Normal);
         Bukkit.getServicesManager().register(NpcActionExecutor.class, actions, this, ServicePriority.Normal);
 
         if (CitizensAPI.hasImplementation()) {
@@ -96,19 +103,44 @@ public final class Cit2AiPlugin extends JavaPlugin {
 
         Bukkit.getScheduler().runTaskTimer(this, () -> conversations.tick(), 20L, 20L);
         Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> brain.refreshReachable(), 20L, 20L * 30);
-        Bukkit.getScheduler().runTaskTimerAsynchronously(
-                this,
-                () -> summarizer.tick(),
-                20L * settings.summarizeIntervalSeconds(),
-                20L * settings.summarizeIntervalSeconds()
-        );
 
-        getLogger().info("cit2ai enabled with chat model " + settings.chatModel()
-                + " against " + settings.ollamaBaseUrl());
+        storage.execute(() -> startStorage(data));
+
+        getLogger().info("cit2ai enabling with chat model " + settings.chatModel()
+                + " against " + settings.ollamaBaseUrl()
+                + " using " + settings.database().describe());
+    }
+
+    private void startStorage(Path data) {
+        try {
+            this.pool = DatabasePool.open(settings.database(), data);
+            SchemaInstaller.install(pool);
+            new LegacyMigrator(pool, getLogger()).migrateIfNeeded(data);
+            this.memory = new SqlMemoryStore(pool);
+            this.bindings = new NpcBindingStore(pool);
+            this.bindings.reload();
+            this.summarizer = new MemorySummarizer(memory, brain, settings, getLogger());
+            Bukkit.getServicesManager().register(MemoryStore.class, memory, this, ServicePriority.Normal);
+            storageReady.set(true);
+            Bukkit.getScheduler().runTask(this, () -> {
+                syncTraitsFromBindings();
+                Bukkit.getScheduler().runTaskTimerAsynchronously(
+                        this,
+                        () -> storage.execute(() -> summarizer.tick()),
+                        20L * settings.summarizeIntervalSeconds(),
+                        20L * settings.summarizeIntervalSeconds()
+                );
+                getLogger().info("cit2ai storage ready: " + settings.database().describe());
+            });
+        } catch (RuntimeException ex) {
+            getLogger().log(Level.SEVERE, "Unable to start cit2ai SQL storage", ex);
+            Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
+        }
     }
 
     @Override
     public void onDisable() {
+        storageReady.set(false);
         if (conversations != null && sessions != null) {
             sessions.activeSessions().forEach(session -> conversations.endSession(session.playerId(), false));
         }
@@ -116,8 +148,14 @@ public final class Cit2AiPlugin extends JavaPlugin {
         if (brain != null) {
             brain.close();
         }
+        if (storage != null) {
+            storage.close();
+        }
         if (memory != null) {
             memory.close();
+        }
+        if (pool != null) {
+            pool.close();
         }
     }
 
@@ -125,24 +163,76 @@ public final class Cit2AiPlugin extends JavaPlugin {
         reloadConfig();
         this.settings = PluginSettings.from(getConfig());
         personalities.reload();
-        bindings.reload();
-        for (NPC npc : CitizensAPI.getNPCRegistry()) {
-            if (!npc.hasTrait(Cit2AiTrait.class)) {
-                continue;
-            }
-            Cit2AiTrait trait = npc.getTraitNullable(Cit2AiTrait.class);
-            NpcBinding binding = bindings.getOrCreate(npc.getUniqueId(), npc.getName());
-            if ((binding.personality() == null || binding.personality().isBlank()) && trait != null) {
-                binding.setPersonality(trait.personality());
-                bindings.save(binding);
-            } else if (trait != null && binding.personality() != null && !binding.personality().isBlank()) {
-                trait.setPersonality(binding.personality());
-            }
+        if (!storageReady.get() || bindings == null) {
+            return;
         }
+        storage.execute(() -> {
+            bindings.reload();
+            Bukkit.getScheduler().runTask(this, this::syncTraitsFromBindings);
+        });
+    }
+
+    public void saveBinding(NpcBinding binding) {
+        bindings.remember(binding);
+        storage.execute(() -> {
+            try {
+                bindings.persist(binding);
+            } catch (RuntimeException ex) {
+                getLogger().log(Level.SEVERE, "Failed to save NPC binding " + binding.npcId(), ex);
+            }
+        });
+    }
+
+    public void deleteBinding(java.util.UUID npcId) {
+        if (bindings != null) {
+            bindings.forget(npcId);
+        }
+        storage.execute(() -> {
+            try {
+                if (bindings != null) {
+                    bindings.persistDelete(npcId);
+                }
+            } catch (RuntimeException ex) {
+                getLogger().log(Level.SEVERE, "Failed to delete NPC binding " + npcId, ex);
+            }
+        });
+    }
+
+    public <T> CompletableFuture<T> storageCall(Callable<T> task) {
+        return storage.submit(task);
+    }
+
+    public CompletableFuture<Void> storageRun(Runnable task) {
+        return storage.run(task);
+    }
+
+    public void replyAsync(CommandSender sender, Callable<String> task) {
+        storage.submit(task).whenComplete((message, error) -> Bukkit.getScheduler().runTask(this, () -> {
+            if (error != null) {
+                getLogger().log(Level.SEVERE, "cit2ai storage command failed", error);
+                sender.sendMessage("cit2ai could not read storage. Check the console.");
+                return;
+            }
+            if (message != null && !message.isBlank()) {
+                sender.sendMessage(message);
+            }
+        }));
+    }
+
+    public boolean requireStorage(CommandSender sender) {
+        if (storageReady.get() && memory != null && bindings != null) {
+            return true;
+        }
+        sender.sendMessage("cit2ai storage is still starting. Try again in a moment.");
+        return false;
+    }
+
+    public boolean storageReady() {
+        return storageReady.get();
     }
 
     public NpcProfile profileFor(NPC npc) {
-        NpcBinding binding = bindings.find(npc.getUniqueId()).orElse(null);
+        NpcBinding binding = bindings == null ? null : bindings.find(npc.getUniqueId()).orElse(null);
         String personalityName = "";
         if (binding != null) {
             personalityName = binding.personality();
@@ -162,6 +252,25 @@ public final class Cit2AiPlugin extends JavaPlugin {
         );
     }
 
+    private void syncTraitsFromBindings() {
+        if (bindings == null) {
+            return;
+        }
+        for (NPC npc : CitizensAPI.getNPCRegistry()) {
+            if (!npc.hasTrait(Cit2AiTrait.class)) {
+                continue;
+            }
+            Cit2AiTrait trait = npc.getTraitNullable(Cit2AiTrait.class);
+            NpcBinding binding = bindings.getOrCreate(npc.getUniqueId(), npc.getName());
+            if ((binding.personality() == null || binding.personality().isBlank()) && trait != null) {
+                binding.setPersonality(trait.personality());
+                saveBinding(binding);
+            } else if (trait != null && binding.personality() != null && !binding.personality().isBlank()) {
+                trait.setPersonality(binding.personality());
+            }
+        }
+    }
+
     private void copyDefaultPersonality(String resource) throws IOException {
         Path target = getDataFolder().toPath().resolve(resource);
         if (Files.exists(target)) {
@@ -178,7 +287,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
     public PluginSettings settings() { return settings; }
     public PersonalityLibrary personalities() { return personalities; }
     public NpcBindingStore bindings() { return bindings; }
-    public SqliteMemoryStore memory() { return memory; }
+    public SqlMemoryStore memory() { return memory; }
     public OllamaBrainProvider brain() { return brain; }
     public ConversationRegistry sessions() { return sessions; }
     public ConversationService conversations() { return conversations; }

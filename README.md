@@ -30,11 +30,11 @@ The deployable jar is `build/libs/cit2ai-1.0.0.jar`. Copy it into the server `pl
 
 - `AiBrainProvider` talks to Ollama over `/api/chat` and `/api/embeddings` with Java's `HttpClient`, off the main thread. The plugin registers this service with Bukkit's `ServicesManager` so other plugins can reuse the same client.
 - A bounded generation queue defaults to one active request. Extra work waits, then falls back to cached lines if the queue is full or Ollama is unreachable.
-- `MemoryStore` is implemented with SQLite in WAL mode. Player memories, relationship notes, and conversation turns stay separate from shared NPC/world facts. Facts are stored with `nomic-embed-text` embeddings and retrieved by cosine similarity.
+- `MemoryStore` persists conversation turns, player memories, relationship notes, summaries, and embeddings in SQL. SQLite in WAL mode is the default. MySQL or MariaDB can be selected in `config.yml`. Player memories stay separate from shared NPC/world facts. Facts are stored with `nomic-embed-text` embeddings and retrieved by cosine similarity. Database work runs on a background storage thread with a HikariCP pool.
 - Conversation summarization runs only when the generation queue is idle.
 - `NpcActionExecutor` accepts only validated actions and runs them on the Bukkit main thread after re-checking that the player and NPC are still valid and nearby.
 
-Shared personality text lives in `plugins/cit2ai/personalities/`. Per-NPC overrides live in `plugins/cit2ai/npcs/<npc-uuid>.yml`. Several NPCs can share one personality file, or each NPC can have its own file.
+Shared personality text lives in `plugins/cit2ai/personalities/`. Several NPCs can share one personality file, or each NPC can have its own file. Per-NPC assignments, display names, allowed actions, waypoints, and emotes are stored in SQL. On the first start with the SQL backend, cit2ai copies existing `plugins/cit2ai/npcs/<npc-uuid>.yml` files and any unprefixed tables in `memory.db` into the new tables, logs the imported counts, and leaves the original files in place.
 
 ## Personalities
 
@@ -49,27 +49,15 @@ A personality file is plain text. Write the character, speaking style, and backg
 
 ## Per-NPC bindings
 
-When a personality is assigned, cit2ai writes `plugins/cit2ai/npcs/<npc-uuid>.yml`:
-
-```yaml
-npc-uuid: "2b0c0d3e-...."
-personality: blacksmith
-display-name: Borin
-waypoints:
-  forge:
-    world: world
-    x: 12.5
-    y: 64.0
-    z: -8.5
-```
-
-Optional per-NPC fields:
+When a personality is assigned, cit2ai stores the binding in SQL:
 
 - `personality`: filename stem of the shared personality
 - `display-name`: name used in conversation
 - `allowed-actions`: override the defaults from `config.yml`
 - `waypoints`: named locations for the `walk_to` action
 - `emotes`: override the default emote set
+
+Older `plugins/cit2ai/npcs/<npc-uuid>.yml` files are imported once and then kept as a backup. After that first migration, `/cit2ai reload` reloads personality text from disk and NPC bindings from SQL.
 
 ## Conversation flow
 
@@ -109,7 +97,7 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai personalities` | List available personality files |
 | `/cit2ai attach [npc]` | Attach the `cit2ai` trait to a selected, named, or numbered NPC |
 | `/cit2ai detach [npc]` | Remove the trait and the NPC binding |
-| `/cit2ai reload` | Reload config, personality text files, and NPC bindings |
+| `/cit2ai reload` | Reload config, personality text files, and NPC bindings from SQL |
 | `/cit2ai list` | List NPCs that have the trait |
 | `/cit2ai inspect [npc] [player]` | Show personality, waypoints, and optional player memory |
 | `/cit2ai memory list [npc] [player]` | List world facts and optional player memories |
@@ -155,9 +143,37 @@ Tab completion includes subcommands and personality filenames.
 | `conversation.bystanders-hear` | `false` | Whether nearby players hear replies |
 | `follow.duration-seconds` | `8` | Maximum follow time |
 | `follow.max-distance` | `10.0` | Maximum follow distance |
-| `memory.database-file` | `memory.db` | SQLite file inside the plugin folder |
+| `memory.database-file` | `memory.db` | Legacy SQLite filename; used when `database.sqlite.file` is unset |
+| `memory.summarize-after-turns` | `16` | Turns collected before a conversation is summarized |
+| `database.type` | `sqlite` | `sqlite` or `mysql` (`mariadb` is accepted as MySQL) |
+| `database.table-prefix` | `cit2ai_` | Prefix for every cit2ai table, useful when the schema is shared |
+| `database.sqlite.file` | `memory.db` | SQLite file inside the plugin folder |
+| `database.mysql.host` | `127.0.0.1` | MySQL or MariaDB host |
+| `database.mysql.port` | `3306` | MySQL or MariaDB port |
+| `database.mysql.database` | `minecraft` | Database name |
+| `database.mysql.user` | `cit2ai` | Database user |
+| `database.mysql.password` | empty | Database password |
+| `database.mysql.pool.maximum-size` | `10` | HikariCP maximum pool size |
+| `database.mysql.pool.minimum-idle` | `1` | HikariCP minimum idle connections |
+| `database.mysql.pool.connection-timeout-ms` | `10000` | Wait for a pooled connection |
+| `database.mysql.pool.idle-timeout-ms` | `600000` | Idle connection timeout |
+| `database.mysql.pool.max-lifetime-ms` | `1800000` | Maximum connection lifetime |
 | `defaults.allowed-actions` | all safe actions | Used when an NPC binding does not override actions |
 | `fallback-lines` | short stall lines | Used when Ollama is busy or unreachable |
+
+Example MySQL settings for a shared `minecraft` database:
+
+```yaml
+database:
+  type: mysql
+  table-prefix: "cit2ai_"
+  mysql:
+    host: "10.10.13.212"
+    port: 3306
+    database: "minecraft"
+    user: "cit2ai"
+    password: "change-me"
+```
 
 ## Other plugins
 

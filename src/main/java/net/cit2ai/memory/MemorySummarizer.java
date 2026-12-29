@@ -55,9 +55,18 @@ public final class MemorySummarizer {
                             return;
                         }
                         String cleaned = summary.trim();
-                        memoryStore.saveSummary(key.npcId(), key.playerId(), cleaned);
-                        memoryStore.saveRelationshipNote(key.npcId(), key.playerId(), cleaned);
-                        memoryStore.pruneTurns(key.npcId(), key.playerId(), settings.summarizeKeepRecentTurns());
+                        if (memoryStore instanceof net.cit2ai.storage.SqlMemoryStore sqlStore) {
+                            sqlStore.saveSummaryAndPrune(
+                                    key.npcId(),
+                                    key.playerId(),
+                                    cleaned,
+                                    settings.summarizeKeepRecentTurns()
+                            );
+                        } else {
+                            memoryStore.saveSummary(key.npcId(), key.playerId(), cleaned);
+                            memoryStore.saveRelationshipNote(key.npcId(), key.playerId(), cleaned);
+                            memoryStore.pruneTurns(key.npcId(), key.playerId(), settings.summarizeKeepRecentTurns());
+                        }
                     } finally {
                         running.set(false);
                     }

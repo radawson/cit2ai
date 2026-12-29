@@ -38,6 +38,10 @@ public final class ConversationService {
         if (!npc.hasTrait(Cit2AiTrait.class)) {
             return;
         }
+        if (!plugin.storageReady()) {
+            player.sendMessage("The NPCs are still getting ready. Try again in a moment.");
+            return;
+        }
         startSession(player, npc, true);
     }
 
@@ -93,6 +97,11 @@ public final class ConversationService {
             endSession(player.getUniqueId(), true);
             return;
         }
+        if (!plugin.storageReady()) {
+            player.sendMessage(render(plugin.settings().thinking(), displayName(npc)));
+            session.setGenerating(false);
+            return;
+        }
         plugin.sessions().touch(player.getUniqueId());
         plugin.motion().keepFacing(npc, player);
         session.setGenerating(true);
@@ -104,7 +113,7 @@ public final class ConversationService {
         String playerName = player.getName();
         String npcName = displayName(npc);
 
-        plugin.brain().embed(message).thenCompose(embedding -> {
+        plugin.brain().embed(message).thenCompose(embedding -> plugin.storageCall(() -> {
             List<MemoryRecord> memories = plugin.memory().retrieveRelevant(
                     npcId,
                     playerId,
@@ -116,7 +125,8 @@ public final class ConversationService {
             String relationship = plugin.memory().relationshipNote(npcId, playerId)
                     .or(() -> plugin.memory().summary(npcId, playerId))
                     .orElse("");
-            BrainRequest request = new BrainRequest(
+            plugin.memory().appendTurn(npcId, playerId, "user", message);
+            return new BrainRequest(
                     npcId,
                     playerId,
                     playerName,
@@ -127,33 +137,33 @@ public final class ConversationService {
                     memories,
                     relationship
             );
-            plugin.memory().appendTurn(npcId, playerId, "user", message);
-            return plugin.brain().complete(request);
-        }).whenComplete((response, error) -> Bukkit.getScheduler().runTask(plugin, () -> {
-            session.setGenerating(false);
-            Player online = Bukkit.getPlayer(playerId);
-            NPC current = CitizensAPI.getNPCRegistry().getByUniqueId(npcId);
-            if (online == null || current == null) {
-                return;
-            }
+        })).thenCompose(plugin.brain()::complete).whenComplete((response, error) -> {
             BrainResponse brainResponse = error != null || response == null
                     ? BrainResponse.fallback("Give me a moment, I lost my train of thought.", "error")
                     : response;
-            ActionRequest parsed = new ActionRequest(
-                    brainResponse.say(),
-                    brainResponse.action(),
-                    brainResponse.target(),
-                    brainResponse.memory(),
-                    !brainResponse.fallback(),
-                    brainResponse.say()
-            );
-            ValidatedAction validated = ActionValidator.validate(parsed, plugin.profileFor(current));
-            deliver(online, current, validated.say());
-            plugin.memory().appendTurn(npcId, playerId, "assistant", validated.say());
-            persistMemory(npcId, playerId, validated);
-            plugin.actions().execute(npcId, playerId, validated);
-            plugin.sessions().touch(playerId);
-        }));
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                session.setGenerating(false);
+                Player online = Bukkit.getPlayer(playerId);
+                NPC current = CitizensAPI.getNPCRegistry().getByUniqueId(npcId);
+                if (online == null || current == null) {
+                    return;
+                }
+                ActionRequest parsed = new ActionRequest(
+                        brainResponse.say(),
+                        brainResponse.action(),
+                        brainResponse.target(),
+                        brainResponse.memory(),
+                        !brainResponse.fallback(),
+                        brainResponse.say()
+                );
+                ValidatedAction validated = ActionValidator.validate(parsed, plugin.profileFor(current));
+                deliver(online, current, validated.say());
+                plugin.storageRun(() -> plugin.memory().appendTurn(npcId, playerId, "assistant", validated.say()));
+                persistMemory(npcId, playerId, validated);
+                plugin.actions().execute(npcId, playerId, validated);
+                plugin.sessions().touch(playerId);
+            });
+        });
     }
 
     public void tick() {
@@ -226,12 +236,12 @@ public final class ConversationService {
         if (action.memory().hasPlayerNote()) {
             String note = action.memory().playerNote();
             plugin.brain().embed(note).thenAccept(embedding ->
-                    plugin.memory().savePlayerMemory(npcId, playerId, note, embedding));
+                    plugin.storageRun(() -> plugin.memory().savePlayerMemory(npcId, playerId, note, embedding)));
         }
         if (action.memory().hasWorldFact()) {
             String fact = action.memory().worldFact();
             plugin.brain().embed(fact).thenAccept(embedding ->
-                    plugin.memory().saveWorldFact(npcId, fact, embedding));
+                    plugin.storageRun(() -> plugin.memory().saveWorldFact(npcId, fact, embedding)));
         }
     }
 
