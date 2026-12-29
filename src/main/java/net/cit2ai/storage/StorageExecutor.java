@@ -26,6 +26,9 @@ public final class StorageExecutor implements AutoCloseable {
     }
 
     public void execute(Runnable task) {
+        if (executor.isShutdown()) {
+            throw new IllegalStateException("cit2ai storage executor is shut down");
+        }
         executor.execute(task);
     }
 

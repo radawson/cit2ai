@@ -21,6 +21,7 @@ import net.cit2ai.personality.NpcProfile;
 import net.cit2ai.personality.Personality;
 import net.cit2ai.personality.PersonalityLibrary;
 import net.cit2ai.storage.DatabasePool;
+import net.cit2ai.storage.DelegatingMemoryStore;
 import net.cit2ai.storage.LegacyMigrator;
 import net.cit2ai.storage.SchemaInstaller;
 import net.cit2ai.storage.SqlMemoryStore;
@@ -50,6 +51,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
     private PersonalityLibrary personalities;
     private NpcBindingStore bindings;
     private SqlMemoryStore memory;
+    private final DelegatingMemoryStore memoryService = new DelegatingMemoryStore();
     private DatabasePool pool;
     private StorageExecutor storage;
     private OllamaBrainProvider brain;
@@ -59,6 +61,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
     private SafeNpcActionExecutor actions;
     private MemorySummarizer summarizer;
     private final AtomicBoolean storageReady = new AtomicBoolean(false);
+    private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
 
     @Override
     public void onEnable() {
@@ -83,6 +86,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
         this.conversations = new ConversationService(this);
 
         Bukkit.getServicesManager().register(AiBrainProvider.class, brain, this, ServicePriority.Normal);
+        Bukkit.getServicesManager().register(MemoryStore.class, memoryService, this, ServicePriority.Normal);
         Bukkit.getServicesManager().register(NpcActionExecutor.class, actions, this, ServicePriority.Normal);
 
         if (CitizensAPI.hasImplementation()) {
@@ -119,10 +123,17 @@ public final class Cit2AiPlugin extends JavaPlugin {
             this.memory = new SqlMemoryStore(pool);
             this.bindings = new NpcBindingStore(pool);
             this.bindings.reload();
-            this.summarizer = new MemorySummarizer(memory, brain, settings, getLogger());
-            Bukkit.getServicesManager().register(MemoryStore.class, memory, this, ServicePriority.Normal);
+            this.summarizer = new MemorySummarizer(memory, brain, settings, getLogger(), this::runStorageWrite);
+            if (shuttingDown.get()) {
+                memoryService.detach();
+                return;
+            }
+            memoryService.attach(memory);
             storageReady.set(true);
             Bukkit.getScheduler().runTask(this, () -> {
+                if (shuttingDown.get() || !isEnabled()) {
+                    return;
+                }
                 syncTraitsFromBindings();
                 Bukkit.getScheduler().runTaskTimerAsynchronously(
                         this,
@@ -134,26 +145,28 @@ public final class Cit2AiPlugin extends JavaPlugin {
             });
         } catch (RuntimeException ex) {
             getLogger().log(Level.SEVERE, "Unable to start cit2ai SQL storage", ex);
-            Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
+            if (!shuttingDown.get()) {
+                Bukkit.getScheduler().runTask(this, () -> Bukkit.getPluginManager().disablePlugin(this));
+            }
         }
     }
 
     @Override
     public void onDisable() {
+        shuttingDown.set(true);
         storageReady.set(false);
+        memoryService.detach();
         if (conversations != null && sessions != null) {
             sessions.activeSessions().forEach(session -> conversations.endSession(session.playerId(), false));
         }
-        Bukkit.getServicesManager().unregisterAll(this);
         if (brain != null) {
             brain.close();
         }
         if (storage != null) {
             storage.close();
         }
-        if (memory != null) {
-            memory.close();
-        }
+        Bukkit.getServicesManager().unregisterAll(this);
+        memoryService.close();
         if (pool != null) {
             pool.close();
         }
@@ -204,6 +217,30 @@ public final class Cit2AiPlugin extends JavaPlugin {
 
     public CompletableFuture<Void> storageRun(Runnable task) {
         return storage.run(task);
+    }
+
+    public void storageRunLogged(String action, Runnable task) {
+        storageRun(task).whenComplete((ignored, error) -> {
+            if (error != null) {
+                getLogger().log(Level.SEVERE, "Failed to " + action, error);
+            }
+        });
+    }
+
+    private void runStorageWrite(Runnable task) {
+        if (shuttingDown.get() || storage == null) {
+            return;
+        }
+        try {
+            storage.execute(() -> {
+                if (shuttingDown.get()) {
+                    return;
+                }
+                task.run();
+            });
+        } catch (RuntimeException ex) {
+            getLogger().log(Level.SEVERE, "Unable to queue cit2ai storage write", ex);
+        }
     }
 
     public void replyAsync(CommandSender sender, Callable<String> task) {

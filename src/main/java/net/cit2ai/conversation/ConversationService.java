@@ -158,7 +158,10 @@ public final class ConversationService {
                 );
                 ValidatedAction validated = ActionValidator.validate(parsed, plugin.profileFor(current));
                 deliver(online, current, validated.say());
-                plugin.storageRun(() -> plugin.memory().appendTurn(npcId, playerId, "assistant", validated.say()));
+                plugin.storageRunLogged(
+                        "save assistant turn for " + npcId,
+                        () -> plugin.memory().appendTurn(npcId, playerId, "assistant", validated.say())
+                );
                 persistMemory(npcId, playerId, validated);
                 plugin.actions().execute(npcId, playerId, validated);
                 plugin.sessions().touch(playerId);
@@ -236,12 +239,18 @@ public final class ConversationService {
         if (action.memory().hasPlayerNote()) {
             String note = action.memory().playerNote();
             plugin.brain().embed(note).thenAccept(embedding ->
-                    plugin.storageRun(() -> plugin.memory().savePlayerMemory(npcId, playerId, note, embedding)));
+                    plugin.storageRunLogged(
+                            "save player memory for " + npcId,
+                            () -> plugin.memory().savePlayerMemory(npcId, playerId, note, embedding)
+                    ));
         }
         if (action.memory().hasWorldFact()) {
             String fact = action.memory().worldFact();
             plugin.brain().embed(fact).thenAccept(embedding ->
-                    plugin.storageRun(() -> plugin.memory().saveWorldFact(npcId, fact, embedding)));
+                    plugin.storageRunLogged(
+                            "save world fact for " + npcId,
+                            () -> plugin.memory().saveWorldFact(npcId, fact, embedding)
+                    ));
         }
     }
 

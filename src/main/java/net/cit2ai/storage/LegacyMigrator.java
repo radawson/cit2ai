@@ -36,7 +36,7 @@ public final class LegacyMigrator {
             return skipped;
         }
         Path yamlFolder = dataFolder.resolve("npcs");
-        Path legacySqlite = resolveLegacySqlite(dataFolder);
+        Path legacySqlite = resolveLegacySqlite(pool.settings(), dataFolder);
         MigrationReport report = Sql.inTransaction(pool, connection -> {
             YamlImport yaml = importYamlBindings(connection, yamlFolder);
             MemoryImport memory = importLegacyMemories(connection, legacySqlite);
@@ -71,23 +71,16 @@ public final class LegacyMigrator {
         });
     }
 
-    private Path resolveLegacySqlite(Path dataFolder) {
-        Path configured = pool.settings().sqlitePath(dataFolder);
+    static Path resolveLegacySqlite(DatabaseSettings settings, Path dataFolder) {
+        Path configured = settings.sqlitePath(dataFolder);
         Path defaultMemory = dataFolder.resolve("memory.db");
-        if (pool.settings().type() == DatabaseType.SQLITE) {
-            if (Files.isRegularFile(configured)) {
-                return configured;
-            }
-            if (Files.isRegularFile(defaultMemory)) {
-                return defaultMemory;
-            }
+        if (Files.isRegularFile(configured)) {
             return configured;
         }
         if (Files.isRegularFile(defaultMemory)) {
             return defaultMemory;
         }
-        Path legacyNamed = dataFolder.resolve(pool.settings().sqliteFile());
-        return Files.isRegularFile(legacyNamed) ? legacyNamed : defaultMemory;
+        return configured;
     }
 
     private YamlImport importYamlBindings(Connection connection, Path yamlFolder) throws SQLException {

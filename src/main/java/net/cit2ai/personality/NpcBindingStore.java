@@ -28,16 +28,27 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class NpcBindingStore {
     private final DatabasePool pool;
-    private final Map<UUID, NpcBinding> bindings = new ConcurrentHashMap<>();
+    private final Object cacheLock = new Object();
+    private final Set<UUID> dirty = ConcurrentHashMap.newKeySet();
+    private volatile Map<UUID, NpcBinding> bindings = new ConcurrentHashMap<>();
 
     public NpcBindingStore(DatabasePool pool) {
         this.pool = pool;
     }
 
-    public synchronized void reload() {
-        Map<UUID, NpcBinding> loaded = Sql.withConnection(pool, this::loadAll);
-        bindings.clear();
-        bindings.putAll(loaded);
+    public void reload() {
+        Map<UUID, NpcBinding> loaded = new ConcurrentHashMap<>(Sql.withConnection(pool, this::loadAll));
+        synchronized (cacheLock) {
+            for (UUID npcId : dirty) {
+                NpcBinding pending = bindings.get(npcId);
+                if (pending != null) {
+                    loaded.put(npcId, pending);
+                } else {
+                    loaded.remove(npcId);
+                }
+            }
+            this.bindings = loaded;
+        }
     }
 
     public Optional<NpcBinding> find(UUID npcId) {
@@ -45,11 +56,23 @@ public final class NpcBindingStore {
     }
 
     public NpcBinding getOrCreate(UUID npcId, String displayName) {
-        return bindings.computeIfAbsent(npcId, id -> NpcBinding.create(id, "", displayName));
+        synchronized (cacheLock) {
+            NpcBinding existing = bindings.get(npcId);
+            if (existing != null) {
+                return existing;
+            }
+            NpcBinding created = NpcBinding.create(npcId, "", displayName);
+            bindings.put(npcId, created);
+            dirty.add(npcId);
+            return created;
+        }
     }
 
     public void remember(NpcBinding binding) {
-        bindings.put(binding.npcId(), binding);
+        synchronized (cacheLock) {
+            bindings.put(binding.npcId(), binding);
+            dirty.add(binding.npcId());
+        }
     }
 
     public synchronized void save(NpcBinding binding) {
@@ -62,10 +85,18 @@ public final class NpcBindingStore {
             persist(connection, binding);
             return null;
         });
+        synchronized (cacheLock) {
+            if (bindings.get(binding.npcId()) == binding) {
+                dirty.remove(binding.npcId());
+            }
+        }
     }
 
     public void forget(UUID npcId) {
-        bindings.remove(npcId);
+        synchronized (cacheLock) {
+            bindings.remove(npcId);
+            dirty.add(npcId);
+        }
     }
 
     public synchronized void delete(UUID npcId) {
@@ -85,10 +116,15 @@ public final class NpcBindingStore {
             }
             return null;
         });
+        dirty.remove(npcId);
     }
 
     public List<NpcBinding> all() {
         return new ArrayList<>(bindings.values());
+    }
+
+    Map<UUID, NpcBinding> snapshot() {
+        return Map.copyOf(bindings);
     }
 
     private Map<UUID, NpcBinding> loadAll(Connection connection) throws SQLException {

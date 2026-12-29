@@ -101,6 +101,30 @@ class LegacyMigrationTest {
         assertEquals("You are a town guard.", Files.readString(personality, StandardCharsets.UTF_8));
     }
 
+    @Test
+    void mysqlImportPrefersConfiguredSqliteFileOverDefaultMemoryDb() throws Exception {
+        Path custom = tempDir.resolve("citizens-memory.db");
+        Path unusedDefault = tempDir.resolve("memory.db");
+        Files.writeString(custom, "custom", StandardCharsets.UTF_8);
+        Files.writeString(unusedDefault, "default", StandardCharsets.UTF_8);
+        DatabaseSettings mysql = new DatabaseSettings(
+                DatabaseType.MYSQL,
+                "cit2ai_",
+                "citizens-memory.db",
+                "10.10.13.212",
+                3306,
+                "minecraft",
+                "cit2ai",
+                "",
+                10,
+                1,
+                10000L,
+                600000L,
+                1800000L
+        );
+        assertEquals(custom, LegacyMigrator.resolveLegacySqlite(mysql, tempDir));
+    }
+
     private static void writeLegacySqlite(Path db, UUID npc, UUID player) throws Exception {
         Class.forName("org.sqlite.JDBC");
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + db.toAbsolutePath());
