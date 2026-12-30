@@ -106,6 +106,23 @@ public final class SchemaInstaller {
                         PRIMARY KEY (npc_uuid, player_uuid)
                     )
                     """.formatted(tables.conversationSummaries()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        id VARCHAR(32) NOT NULL PRIMARY KEY,
+                        npc_uuid VARCHAR(36) NOT NULL,
+                        npc_id INTEGER NOT NULL,
+                        name VARCHAR(64) NOT NULL,
+                        world VARCHAR(64) NOT NULL,
+                        x DOUBLE NOT NULL,
+                        y DOUBLE NOT NULL,
+                        z DOUBLE NOT NULL,
+                        yaw FLOAT NOT NULL,
+                        pitch FLOAT NOT NULL,
+                        flying %s,
+                        spawned %s,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.avatarState(), dialect.booleanType(), dialect.booleanType()));
         }
     }
 

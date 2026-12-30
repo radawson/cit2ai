@@ -5,19 +5,33 @@ description: Citizens NPCs that hold in-character conversations through a local 
 author: Rick Dawson
 api-version: '26.3'
 depend: [Citizens]
+softdepend: [WorldGuard]
 commands:
   cit2ai:
     description: Create, assign, and manage conversational Citizens NPCs.
-    usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status>
+    usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status|avatar>
     permission: cit2ai.admin
   talk:
     description: Start or continue a conversation with a nearby cit2ai NPC.
     usage: /talk [message]
     permission: cit2ai.talk
+  ask:
+    description: Address a message to the cit2ai assistant avatar.
+    usage: /ask [message]
+    permission: cit2ai.avatar.ask
 permissions:
   cit2ai.talk:
     description: Talk with cit2ai Citizens NPCs.
     default: true
+  cit2ai.avatar.ask:
+    description: Address chat or /ask to the assistant avatar.
+    default: true
+  cit2ai.avatar.ability.fight:
+    description: Reserved for a later optional combat ability.
+    default: false
+  cit2ai.avatar.ability.carry:
+    description: Reserved for a later optional carry ability.
+    default: false
   cit2ai.admin:
     description: Full cit2ai administration.
     default: op
@@ -27,6 +41,10 @@ permissions:
       cit2ai.admin.reload: true
       cit2ai.admin.memory: true
       cit2ai.admin.inspect: true
+      cit2ai.admin.avatar: true
+  cit2ai.admin.avatar:
+    description: Control the assistant avatar, camera, and companion mode.
+    default: op
   cit2ai.admin.create:
     description: Create a Citizens NPC already bound to a personality.
     default: op

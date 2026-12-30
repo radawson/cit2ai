@@ -20,4 +20,5 @@ public final class TableNames {
     public String worldFacts() { return prefix + "world_facts"; }
     public String relationshipNotes() { return prefix + "relationship_notes"; }
     public String conversationSummaries() { return prefix + "conversation_summaries"; }
+    public String avatarState() { return prefix + "avatar_state"; }
 }

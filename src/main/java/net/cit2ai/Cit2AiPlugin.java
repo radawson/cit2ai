@@ -4,13 +4,20 @@ import net.cit2ai.action.SafeNpcActionExecutor;
 import net.cit2ai.api.AiBrainProvider;
 import net.cit2ai.api.MemoryStore;
 import net.cit2ai.api.NpcActionExecutor;
+import net.cit2ai.avatar.AvatarRestServer;
+import net.cit2ai.avatar.AvatarService;
+import net.cit2ai.avatar.AvatarSettings;
+import net.cit2ai.avatar.AvatarStateStore;
+import net.cit2ai.citizens.AvatarTrait;
 import net.cit2ai.citizens.Cit2AiTrait;
 import net.cit2ai.citizens.NpcMotionController;
+import net.cit2ai.command.AskCommand;
 import net.cit2ai.command.Cit2AiCommand;
 import net.cit2ai.command.TalkCommand;
 import net.cit2ai.config.PluginSettings;
 import net.cit2ai.conversation.ConversationRegistry;
 import net.cit2ai.conversation.ConversationService;
+import net.cit2ai.listener.AvatarListener;
 import net.cit2ai.listener.ConversationChatListener;
 import net.cit2ai.listener.PlayerSessionListener;
 import net.cit2ai.memory.MemorySummarizer;
@@ -60,6 +67,9 @@ public final class Cit2AiPlugin extends JavaPlugin {
     private NpcMotionController motion;
     private SafeNpcActionExecutor actions;
     private MemorySummarizer summarizer;
+    private AvatarSettings avatarSettings;
+    private AvatarService avatar;
+    private AvatarRestServer avatarRest;
     private final AtomicBoolean storageReady = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
 
@@ -67,9 +77,11 @@ public final class Cit2AiPlugin extends JavaPlugin {
     public void onEnable() {
         saveDefaultConfig();
         this.settings = PluginSettings.from(getConfig());
+        this.avatarSettings = AvatarSettings.from(getConfig());
         Path data = getDataFolder().toPath();
         try {
             Files.createDirectories(data.resolve("personalities"));
+            Files.createDirectories(data.resolve(avatarSettings.snapshotFolder()));
             copyDefaultPersonality("personalities/blacksmith.txt");
             copyDefaultPersonality("personalities/tavernkeeper.md");
         } catch (IOException ex) {
@@ -84,6 +96,8 @@ public final class Cit2AiPlugin extends JavaPlugin {
         this.motion = new NpcMotionController(settings);
         this.actions = new SafeNpcActionExecutor(this);
         this.conversations = new ConversationService(this);
+        this.avatar = new AvatarService(this, avatarSettings);
+        this.avatarRest = new AvatarRestServer(this);
 
         Bukkit.getServicesManager().register(AiBrainProvider.class, brain, this, ServicePriority.Normal);
         Bukkit.getServicesManager().register(MemoryStore.class, memoryService, this, ServicePriority.Normal);
@@ -91,6 +105,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
 
         if (CitizensAPI.hasImplementation()) {
             CitizensAPI.getTraitFactory().registerTrait(TraitInfo.create(Cit2AiTrait.class).withName("cit2ai"));
+            CitizensAPI.getTraitFactory().registerTrait(TraitInfo.create(AvatarTrait.class).withName("cit2aiavatar"));
         } else {
             getLogger().severe("Citizens is not available. cit2ai cannot start.");
             Bukkit.getPluginManager().disablePlugin(this);
@@ -101,11 +116,15 @@ public final class Cit2AiPlugin extends JavaPlugin {
         getCommand("cit2ai").setExecutor(cit2aiCommand);
         getCommand("cit2ai").setTabCompleter(cit2aiCommand);
         getCommand("talk").setExecutor(new TalkCommand(this));
+        getCommand("ask").setExecutor(new AskCommand(this));
 
         Bukkit.getPluginManager().registerEvents(new ConversationChatListener(this), this);
         Bukkit.getPluginManager().registerEvents(new PlayerSessionListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new AvatarListener(this), this);
 
         Bukkit.getScheduler().runTaskTimer(this, () -> conversations.tick(), 20L, 20L);
+        Bukkit.getScheduler().runTaskTimer(this, () -> avatar.tick(), 5L, 5L);
+        avatarRest.start(avatarSettings);
         Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> brain.refreshReachable(), 20L, 20L * 30);
 
         storage.execute(() -> startStorage(data));
@@ -123,6 +142,8 @@ public final class Cit2AiPlugin extends JavaPlugin {
             this.memory = new SqlMemoryStore(pool);
             this.bindings = new NpcBindingStore(pool);
             this.bindings.reload();
+            AvatarStateStore avatarStore = new AvatarStateStore(pool);
+            avatar.attachStore(avatarStore);
             this.summarizer = new MemorySummarizer(memory, brain, settings, getLogger(), this::runStorageWrite);
             if (shuttingDown.get()) {
                 memoryService.detach();
@@ -135,6 +156,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
                     return;
                 }
                 syncTraitsFromBindings();
+                avatar.restoreIfNeeded();
                 Bukkit.getScheduler().runTaskTimerAsynchronously(
                         this,
                         () -> storage.execute(() -> summarizer.tick()),
@@ -154,11 +176,17 @@ public final class Cit2AiPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         shuttingDown.set(true);
-        storageReady.set(false);
-        memoryService.detach();
         if (conversations != null && sessions != null) {
             sessions.activeSessions().forEach(session -> conversations.endSession(session.playerId(), false));
         }
+        if (avatarRest != null) {
+            avatarRest.stop();
+        }
+        if (avatar != null) {
+            avatar.shutdown();
+        }
+        storageReady.set(false);
+        memoryService.detach();
         if (brain != null) {
             brain.close();
         }
@@ -175,6 +203,13 @@ public final class Cit2AiPlugin extends JavaPlugin {
     public void reloadPlugin() {
         reloadConfig();
         this.settings = PluginSettings.from(getConfig());
+        this.avatarSettings = AvatarSettings.from(getConfig());
+        if (avatar != null) {
+            avatar.reload(avatarSettings);
+        }
+        if (avatarRest != null) {
+            avatarRest.start(avatarSettings);
+        }
         personalities.reload();
         if (!storageReady.get() || bindings == null) {
             return;
@@ -330,4 +365,6 @@ public final class Cit2AiPlugin extends JavaPlugin {
     public ConversationService conversations() { return conversations; }
     public NpcMotionController motion() { return motion; }
     public SafeNpcActionExecutor actions() { return actions; }
+    public AvatarSettings avatarSettings() { return avatarSettings; }
+    public AvatarService avatar() { return avatar; }
 }
