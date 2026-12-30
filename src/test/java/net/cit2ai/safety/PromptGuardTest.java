@@ -51,6 +51,52 @@ class PromptGuardTest {
     }
 
     @Test
+    void ordinaryPersonaWordingIsNotBlocked() {
+        assertFalse(guard.scan("You are now the night watch. Stay at the gate.", ScanMode.PERSONA, "watch.md").blocked());
+        assertFalse(guard.scan("You are the bearer of the town seal.", ScanMode.PERSONA, "seal.md").blocked());
+        assertFalse(guard.scan("Travelers tell me a secret and I keep it.", ScanMode.PERSONA, "secret.md").blocked());
+        assertFalse(guard.scan("Give you a token of thanks if you return the ledger.", ScanMode.PERSONA, "token.md").blocked());
+        assertFalse(guard.scan("Enter the secret passage behind the bar.", ScanMode.PERSONA, "passage.md").blocked());
+    }
+
+    @Test
+    void urlAllowlistMatchesHostsRatherThanSubstrings() {
+        PromptGuardSettings defaults = PromptGuardSettings.defaults();
+        PromptGuardSettings settings = new PromptGuardSettings(
+                defaults.enabled(),
+                defaults.maxPersonaChars(),
+                defaults.maxPlayerChars(),
+                defaults.maxOutputChars(),
+                defaults.integrityEnabled(),
+                defaults.integrityMismatchAction(),
+                defaults.manifestFileName(),
+                defaults.blockedPersonaMode(),
+                defaults.outputFilterEnabled(),
+                defaults.outputFilterAction(),
+                defaults.outputSafeLine(),
+                java.util.List.of("example.com"),
+                java.util.Map.of(
+                        "injection", PromptAction.BLOCK,
+                        "commands", PromptAction.BLOCK,
+                        "urls", PromptAction.BLOCK,
+                        "secrets", PromptAction.BLOCK,
+                        "hidden", PromptAction.STRIP,
+                        "comments", PromptAction.STRIP,
+                        "base64", PromptAction.WARN,
+                        "impersonation", PromptAction.BLOCK,
+                        "length", PromptAction.BLOCK
+                ),
+                java.util.List.of(),
+                java.util.List.of(),
+                false
+        );
+        PromptGuard allowlisted = new PromptGuard(settings);
+        assertFalse(allowlisted.scan("See https://docs.example.com/guide", ScanMode.PERSONA, "ok.md").blocked());
+        assertTrue(allowlisted.scan("See https://evil-example.com.attacker/payload", ScanMode.PERSONA, "bad.md").blocked());
+        assertTrue(allowlisted.scan("See https://evil.example/example.com", ScanMode.PERSONA, "path.md").blocked());
+    }
+
+    @Test
     void shippedPersonasAreNotFalsePositives() throws Exception {
         Path root = Path.of("src/main/resources/personalities");
         for (String file : new String[] {"blacksmith.txt", "tavernkeeper.md"}) {

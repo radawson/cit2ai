@@ -142,7 +142,7 @@ public final class NpcProfile {
     public String composedSystemPrompt() {
         StringBuilder builder = new StringBuilder();
         builder.append(net.cit2ai.safety.SystemPreamble.PERSONA_BEGIN).append("\n");
-        builder.append(personalityText == null ? "" : personalityText.trim()).append("\n");
+        builder.append(net.cit2ai.safety.SystemPreamble.escapeUntrusted(personalityText)).append("\n");
         builder.append(net.cit2ai.safety.SystemPreamble.PERSONA_END).append("\n\n");
         builder.append("Your name is ").append(displayName).append(".\n");
         builder.append("Allowed actions: ");

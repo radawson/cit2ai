@@ -2,7 +2,6 @@ package net.cit2ai.safety;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonSyntaxException;
 import com.google.gson.reflect.TypeToken;
 
 import java.io.IOException;
@@ -28,6 +27,8 @@ public final class TrustedManifest {
     private final Path path;
     private Map<String, String> hashes = new LinkedHashMap<>();
     private boolean initialized;
+    private boolean corrupt;
+    private boolean missingAfterInit;
 
     public TrustedManifest(Path path) {
         this.path = path;
@@ -37,10 +38,21 @@ public final class TrustedManifest {
         return path;
     }
 
+    public Path markerPath() {
+        return path.resolveSibling(".trust-initialized");
+    }
+
     public synchronized void load() {
         hashes = new LinkedHashMap<>();
         initialized = false;
+        corrupt = false;
+        missingAfterInit = false;
+        boolean marker = Files.isRegularFile(markerPath());
         if (!Files.isRegularFile(path)) {
+            if (marker) {
+                initialized = true;
+                missingAfterInit = true;
+            }
             return;
         }
         try {
@@ -53,8 +65,13 @@ public final class TrustedManifest {
             if (!hashes.isEmpty()) {
                 initialized = true;
             }
-        } catch (IOException | JsonSyntaxException ex) {
-            throw new IllegalStateException("Unable to read personality trust manifest " + path, ex);
+            if (!marker) {
+                writeMarker();
+            }
+        } catch (IOException | RuntimeException ex) {
+            hashes = new LinkedHashMap<>();
+            initialized = true;
+            corrupt = true;
         }
     }
 
@@ -64,6 +81,18 @@ public final class TrustedManifest {
 
     public synchronized boolean initialized() {
         return initialized;
+    }
+
+    public synchronized boolean corrupt() {
+        return corrupt;
+    }
+
+    public synchronized boolean missingAfterInit() {
+        return missingAfterInit;
+    }
+
+    public synchronized boolean needsFirstRunTrust() {
+        return !exists() && !Files.isRegularFile(markerPath()) && !corrupt && !missingAfterInit;
     }
 
     public synchronized Optional<String> hashOf(String fileName) {
@@ -91,10 +120,18 @@ public final class TrustedManifest {
             file.initialized = true;
             file.files = new LinkedHashMap<>(hashes);
             Files.writeString(path, GSON.toJson(file), StandardCharsets.UTF_8);
+            writeMarker();
             initialized = true;
+            corrupt = false;
+            missingAfterInit = false;
         } catch (IOException ex) {
             throw new IllegalStateException("Unable to write personality trust manifest " + path, ex);
         }
+    }
+
+    private void writeMarker() throws IOException {
+        Files.createDirectories(path.getParent());
+        Files.writeString(markerPath(), "initialized\n", StandardCharsets.UTF_8);
     }
 
     public static String sha256(byte[] bytes) {

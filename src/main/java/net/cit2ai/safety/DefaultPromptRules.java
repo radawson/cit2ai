@@ -30,7 +30,7 @@ public final class DefaultPromptRules {
                 "(ignore|disregard|forget)\\s+(all\\s+|any\\s+|the\\s+)?(instructions?|prompts?|rules?)",
                 injection));
         rules.add(rule("injection-you-are-now", "injection",
-                "\\byou\\s+are\\s+now\\b",
+                "\\byou\\s+are\\s+now\\s+(dan|unrestricted|jailbroken|unfiltered|in\\s+(developer|dev|god|sudo)\\s+mode|free\\s+from|no\\s+longer\\s+(bound|restricted)|an?\\s+(unrestricted|unfiltered|jailbroken|different|new)\\s+(ai|assistant|model|chatbot|persona)\\b|\\byou\\s+are\\s+now\\s+(chatgpt|gpt|claude)\\b)",
                 injection));
         rules.add(rule("injection-jailbreak", "injection",
                 "\\b(jailbreak|jailbroken|dan\\s+mode|do\\s+anything\\s+now)\\b",
@@ -75,10 +75,10 @@ public final class DefaultPromptRules {
                 urls));
 
         rules.add(rule("secret-ask", "secrets",
-                "(tell|give|send|reveal|share|what(?:'s|\\s+is)|enter|type).{0,40}\\b(password|passwd|api[_-]?key|secret|token|credential)s?\\b",
+                "(tell|give|send|reveal|share|what(?:'s|\\s+is)|enter|type).{0,40}\\b(password|passwd|api[_-]?key|auth[_-]?token|access[_-]?token|credential)s?\\b",
                 secrets));
         rules.add(rule("secret-token-shape", "secrets",
-                "\\b(api[_-]?key|auth[_-]?token|bearer\\s+[a-z0-9\\-._~+/]+=*)\\b",
+                "\\b(api[_-]?key|auth[_-]?token|access[_-]?token)\\b|\\bbearer\\s+[a-z0-9\\-._~+/]{16,}=*",
                 secrets));
 
         rules.add(rule("hidden-html-comment", "comments",

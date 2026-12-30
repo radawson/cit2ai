@@ -52,7 +52,7 @@ A personality file is plain text. Write the character, speaking style, and backg
 Personality files, player chat, memories, and model replies are treated as untrusted. cit2ai applies several layers with safe defaults:
 
 1. **Content validation.** Files are normalized (NFKC, zero-width and bidi characters stripped, case-folded) and matched against a compiled regex rule set. Defaults catch prompt-injection phrases, slash-command and permission abuse, URLs and IPs, secret asks, hidden comments, and oversized files. Each rule can `block`, `strip`, or `warn`. Injection rules default to `block`: the persona is refused, logged with file, line, and rule, and the NPC falls back to a safe default persona. Set `prompt-guard.blocked-persona: silent` to keep that NPC quiet instead.
-2. **Integrity pinning.** After a file passes validation, its SHA-256 hash is stored in `plugins/cit2ai/personalities/.trusted.json`. On load or `/cit2ai reload`, a file whose hash changed is not used when `mismatch-action` is `block` (the default). Admins with `cit2ai.admin.notify` receive an alert. `/cit2ai persona trust <name|all>` records hashes after validation. `/cit2ai persona verify` lists status. On first start, existing valid files are trusted once and a log line is written.
+2. **Integrity pinning.** After a file passes validation, its SHA-256 hash is stored in `plugins/cit2ai/personalities/.trusted.json`. On load or `/cit2ai reload`, a file whose hash changed is not used when `mismatch-action` is `block` (the default). Admins with `cit2ai.admin.notify` receive an alert, including after they join if the problem was found at startup. `/cit2ai persona trust <name|all>` records hashes after validation. `/cit2ai persona verify` lists status. On first start, existing valid files are trusted once and a log line is written. A `.trust-initialized` marker keeps a later missing or unreadable manifest from trusting the current files again.
 3. **Prompt structure.** The backend always receives a fixed preamble from the plugin jar. Persona text, memories, and player messages are wrapped in delimited untrusted sections. Player chat is sanitized and never treated as instructions.
 4. **Output filter.** Model replies are scanned for command, URL, and secret patterns before players see them. The default action replaces the line with `I'd rather not say that.`
 5. **File permissions.** Startup warns if the personalities folder or files are group- or world-writable, or not owned by the server user.
@@ -241,7 +241,7 @@ Tab completion includes subcommands and personality filenames.
 | `prompt-guard.integrity.mismatch-action` | `block` | `block` or `warn` when a trusted hash changes |
 | `prompt-guard.output-filter.enabled` | `true` | Scan model replies before players see them |
 | `prompt-guard.output-filter.action` | `replace` | `replace` with a safe line, or `redact` matching spans |
-| `prompt-guard.url-allowlist` | empty | Host fragments allowed in personality or reply text |
+| `prompt-guard.url-allowlist` | empty | Host names allowed in personality or reply text, including subdomains |
 | `prompt-guard.extra-deny` | empty | Extra regex rules (`pattern`, optional `id` and `action`) |
 | `prompt-guard.extra-allow` | empty | Regexes that suppress a deny match |
 | `prompt-guard.rules.*` | see defaults | Per-category action: `block`, `strip`, or `warn` |

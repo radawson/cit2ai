@@ -81,6 +81,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
     private AvatarRestServer avatarRest;
     private final AtomicBoolean storageReady = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
+    private final List<String> pendingPersonalityAlerts = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     @Override
     public void onEnable() {
@@ -419,18 +420,25 @@ public final class Cit2AiPlugin extends JavaPlugin {
 
     public void broadcastPersonalityAlerts() {
         List<String> alerts = personalities.lastReport().alerts();
+        pendingPersonalityAlerts.clear();
+        pendingPersonalityAlerts.addAll(alerts);
         if (alerts.isEmpty()) {
             return;
         }
         Bukkit.getScheduler().runTask(this, () -> {
-            for (String alert : alerts) {
-                for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
-                    if (player.hasPermission("cit2ai.admin.notify")) {
-                        player.sendMessage("[cit2ai] " + alert);
-                    }
-                }
+            for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
+                deliverPendingPersonalityAlerts(player);
             }
         });
+    }
+
+    public void deliverPendingPersonalityAlerts(org.bukkit.entity.Player player) {
+        if (player == null || pendingPersonalityAlerts.isEmpty() || !player.hasPermission("cit2ai.admin.notify")) {
+            return;
+        }
+        for (String alert : pendingPersonalityAlerts) {
+            player.sendMessage("[cit2ai] " + alert);
+        }
     }
 
     public List<String> trustPersonas(String nameOrAll) {

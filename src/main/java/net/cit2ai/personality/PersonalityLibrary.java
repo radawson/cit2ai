@@ -70,8 +70,15 @@ public final class PersonalityLibrary {
             PersonalityLoadReport report = new PersonalityLoadReport();
             boolean firstRun = manifest != null
                     && settings.integrityEnabled()
-                    && !manifest.exists();
+                    && manifest.needsFirstRunTrust();
             Map<String, String> pendingTrust = new LinkedHashMap<>();
+            if (manifest != null && settings.integrityEnabled() && manifest.corrupt()) {
+                report.alert("Personality trust manifest is unreadable. Files stay unloaded until the manifest is repaired and /cit2ai persona trust is run.");
+                logger.severe("Personality trust manifest " + manifest.path() + " is unreadable. Refusing personality files until it is repaired.");
+            } else if (manifest != null && settings.integrityEnabled() && manifest.missingAfterInit()) {
+                report.alert("Personality trust manifest is missing after initialization. Files will not be auto-trusted.");
+                logger.severe("Personality trust manifest " + manifest.path() + " is missing after initialization. Refusing to auto-trust current files.");
+            }
 
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
                 for (Path path : stream) {
@@ -102,6 +109,13 @@ public final class PersonalityLibrary {
             this.lastReport = report;
         } catch (IOException ex) {
             throw new IllegalStateException("Unable to load personality files from " + folder, ex);
+        } catch (RuntimeException ex) {
+            logger.severe("Unable to load personality files from " + folder + ": " + ex.getMessage());
+            this.personalities = Map.of();
+            this.blocked = Set.of();
+            PersonalityLoadReport report = new PersonalityLoadReport();
+            report.alert("Personality files could not be loaded.");
+            this.lastReport = report;
         }
     }
 
@@ -245,7 +259,7 @@ public final class PersonalityLibrary {
                 return;
             }
             if (!trusted.get().equalsIgnoreCase(hash)) {
-                String detail = "hash changed from " + trusted.get().substring(0, 12) + " to " + hash.substring(0, 12);
+                String detail = "hash changed from " + shortHash(trusted.get()) + " to " + shortHash(hash);
                 if (settings.integrityMismatchAction() == PromptGuardSettings.IntegrityMismatchAction.BLOCK) {
                     refused.add(name);
                     report.status(new PersonaStatus(name, fileName, "mismatch", detail));
@@ -257,11 +271,11 @@ public final class PersonalityLibrary {
                 report.alert("Personality " + fileName + " changed since it was trusted.");
                 logger.warning("Personality " + fileName + " changed since it was trusted. Loading anyway because mismatch-action is warn.");
             } else {
-                report.status(new PersonaStatus(name, fileName, "trusted", hash.substring(0, 12)));
+                report.status(new PersonaStatus(name, fileName, "trusted", shortHash(hash)));
             }
         } else if (firstRun) {
             pendingTrust.put(fileName, hash);
-            report.status(new PersonaStatus(name, fileName, "auto-trusted", hash.substring(0, 12)));
+            report.status(new PersonaStatus(name, fileName, "auto-trusted", shortHash(hash)));
         } else {
             report.status(new PersonaStatus(name, fileName, "loaded", ""));
         }
@@ -307,6 +321,13 @@ public final class PersonalityLibrary {
                 logger.info(line);
             }
         }
+    }
+
+    static String shortHash(String hash) {
+        if (hash == null || hash.isBlank()) {
+            return "";
+        }
+        return hash.length() <= 12 ? hash : hash.substring(0, 12);
     }
 
     private static String firstFinding(ScanResult scan) {

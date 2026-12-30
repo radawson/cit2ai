@@ -165,13 +165,58 @@ public final class PromptGuardSettings {
         if (match == null || urlAllowlist.isEmpty()) {
             return false;
         }
-        String lower = match.toLowerCase(Locale.ROOT);
+        String host = hostOf(match);
+        if (host.isBlank()) {
+            return false;
+        }
         for (String allowed : urlAllowlist) {
-            if (!allowed.isBlank() && lower.contains(allowed)) {
+            if (allowed.isBlank()) {
+                continue;
+            }
+            String allowedHost = hostOf(allowed);
+            if (allowedHost.isBlank()) {
+                allowedHost = allowed;
+            }
+            if (host.equals(allowedHost) || host.endsWith("." + allowedHost)) {
                 return true;
             }
         }
         return false;
+    }
+
+    static String hostOf(String match) {
+        String value = match.trim().toLowerCase(Locale.ROOT);
+        int scheme = value.indexOf("://");
+        if (scheme >= 0) {
+            value = value.substring(scheme + 3);
+        }
+        int slash = indexOfAny(value, '/', '?', '#');
+        if (slash >= 0) {
+            value = value.substring(0, slash);
+        }
+        int at = value.lastIndexOf('@');
+        if (at >= 0) {
+            value = value.substring(at + 1);
+        }
+        int colon = value.indexOf(':');
+        if (colon >= 0 && value.indexOf(']') < 0) {
+            value = value.substring(0, colon);
+        }
+        if (value.startsWith("www.")) {
+            value = value.substring(4);
+        }
+        return value;
+    }
+
+    private static int indexOfAny(String value, char... chars) {
+        int best = -1;
+        for (char ch : chars) {
+            int index = value.indexOf(ch);
+            if (index >= 0 && (best < 0 || index < best)) {
+                best = index;
+            }
+        }
+        return best;
     }
 
     private static Map<String, PromptAction> defaultActions() {
