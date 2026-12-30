@@ -1,6 +1,6 @@
 # cit2ai
 
-`cit2ai` (Citizens-2-AI) is a Paper plugin that lets Citizens NPCs hold in-character conversations through a local Ollama server. NPCs remember players and world facts over time, and they can perform a small set of validated in-game actions.
+`cit2ai` (Citizens-2-AI) is a Paper plugin that lets Citizens NPCs hold in-character conversations through a local Ollama server. NPCs remember players and world facts over time, and they can perform a small set of validated in-game actions. A separate assistant avatar can walk the server, follow a player in companion mode, and render camera snapshots for an external helper.
 
 ## Requirements
 
@@ -104,6 +104,8 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai memory clear player <player>` | Clear one player's memories |
 | `/cit2ai memory clear npc <npc>` | Clear one NPC's memories |
 | `/cit2ai status` | Show Ollama reachability, queue state, and loaded personalities |
+| `/cit2ai avatar ...` | Spawn, move, and photograph with the assistant avatar |
+| `/ask [message]` | Address a message to the assistant avatar |
 
 NPC arguments accept a Citizens id, UUID, or name. If omitted, the command uses the selected NPC, then the nearest cit2ai NPC.
 
@@ -120,6 +122,8 @@ Tab completion includes subcommands and personality filenames.
 | `cit2ai.admin.reload` | op | Reload config and personality files |
 | `cit2ai.admin.memory` | op | Inspect or clear memories |
 | `cit2ai.admin.inspect` | op | List NPCs, inspect state, and list personalities |
+| `cit2ai.admin.avatar` | op | Control the assistant avatar and camera |
+| `cit2ai.avatar.ask` | true | Address chat or `/ask` to the avatar |
 
 ## `config.yml` reference
 
@@ -174,6 +178,14 @@ database:
     user: "cit2ai"
     password: "change-me"
 ```
+
+## Assistant avatar and camera
+
+The avatar is a Citizens player-type NPC with the `cit2aiavatar` trait. It is separate from town conversation NPCs. Console commands such as `/cit2ai avatar spawn`, `walk`, `fly`, `tp`, `look`, `snap`, and `companion` are meant to be driven over SSH. A localhost REST API can do the same work when `avatar.rest.enabled` is true.
+
+`snap` writes a PNG from the avatar eye using a server-side raycaster and also prints a BlueMap free-flight URL. Companion mode follows a chosen player across worlds, reports addressed chat and nearby hostiles as events, and keeps the same safety defaults: invulnerable, no building, no inventory, no economy.
+
+Full setup, command, REST, camera, and verification notes are in [docs/avatar-camera.md](docs/avatar-camera.md).
 
 ## Other plugins
 

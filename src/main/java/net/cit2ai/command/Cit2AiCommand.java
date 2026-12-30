@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
 public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
             "create", "assign", "personality", "personalities", "attach", "detach",
-            "reload", "list", "inspect", "memory", "status", "help"
+            "reload", "list", "inspect", "memory", "status", "avatar", "help"
     );
 
     private final Cit2AiPlugin plugin;
@@ -55,6 +55,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             case "inspect" -> inspect(sender, args);
             case "memory" -> memory(sender, args);
             case "status" -> status(sender);
+            case "avatar" -> new AvatarCommand(plugin).handle(sender, args);
             default -> {
                 sender.sendMessage("Unknown subcommand. Use /cit2ai help.");
                 yield true;
@@ -373,7 +374,9 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage("/cit2ai memory list [npc] [player]");
         sender.sendMessage("/cit2ai memory clear player <player>");
         sender.sendMessage("/cit2ai memory clear npc <npc>");
+        sender.sendMessage("/cit2ai avatar help");
         sender.sendMessage("/talk [message]");
+        sender.sendMessage("/ask [message]");
     }
 
     private NPC resolveNpc(CommandSender sender, String token) {
@@ -423,6 +426,9 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             return prefix(SUBCOMMANDS, args[0]);
         }
         String sub = args[0].toLowerCase(Locale.ROOT);
+        if (sub.equals("avatar")) {
+            return new AvatarCommand(plugin).complete(args);
+        }
         if (args.length == 2 && (sub.equals("assign") || sub.equals("personality"))) {
             return prefix(plugin.personalities().names(), args[1]);
         }
