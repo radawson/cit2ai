@@ -47,6 +47,34 @@ Add or edit `.txt` and `.md` files in that folder. The personality name is the f
 
 A personality file is plain text. Write the character, speaking style, and background knowledge directly in the file.
 
+## Prompt protection
+
+Personality files, player chat, memories, and model replies are treated as untrusted. cit2ai applies several layers with safe defaults:
+
+1. **Content validation.** Files are normalized (NFKC, zero-width and bidi characters stripped, case-folded) and matched against a compiled regex rule set. Defaults catch prompt-injection phrases, slash-command and permission abuse, URLs and IPs, secret asks, hidden comments, and oversized files. Each rule can `block`, `strip`, or `warn`. Injection rules default to `block`: the persona is refused, logged with file, line, and rule, and the NPC falls back to a safe default persona. Set `prompt-guard.blocked-persona: silent` to keep that NPC quiet instead.
+2. **Integrity pinning.** After a file passes validation, its SHA-256 hash is stored in `plugins/cit2ai/personalities/.trusted.json`. On load or `/cit2ai reload`, a file whose hash changed is not used when `mismatch-action` is `block` (the default). Admins with `cit2ai.admin.notify` receive an alert. `/cit2ai persona trust <name|all>` records hashes after validation. `/cit2ai persona verify` lists status. On first start, existing valid files are trusted once and a log line is written.
+3. **Prompt structure.** The backend always receives a fixed preamble from the plugin jar. Persona text, memories, and player messages are wrapped in delimited untrusted sections. Player chat is sanitized and never treated as instructions.
+4. **Output filter.** Model replies are scanned for command, URL, and secret patterns before players see them. The default action replaces the line with `I'd rather not say that.`
+5. **File permissions.** Startup warns if the personalities folder or files are group- or world-writable, or not owned by the server user.
+
+Operators can extend the deny list and allow specific URL hosts:
+
+```yaml
+prompt-guard:
+  url-allowlist:
+    - "example.com"
+  extra-deny:
+    - id: no-discord
+      pattern: "discord\\.gg"
+      action: block
+  extra-allow:
+    - "you are a village blacksmith"
+  rules:
+    urls: warn
+```
+
+After editing a personality, run `/cit2ai persona trust <name>` and then `/cit2ai reload`.
+
 ## Per-NPC bindings
 
 When a personality is assigned, cit2ai stores the binding in SQL:
@@ -132,6 +160,8 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai delaymsg <npc> <message>` | Set the NPC considering override |
 | `/cit2ai delaymsg <npc> add [considering\|thinking\|fallback] <message>` | Append an NPC delay line |
 | `/cit2ai delaymsg <npc> clear [considering\|thinking\|fallback]` | Clear NPC delay overrides |
+| `/cit2ai persona trust <name\|all>` | Validate personality files and record their SHA-256 hashes |
+| `/cit2ai persona verify` | List personality trust and validation status |
 
 NPC arguments accept a Citizens id, UUID, or name. If omitted, the command uses the selected NPC, then the nearest cit2ai NPC.
 
@@ -150,6 +180,8 @@ Tab completion includes subcommands and personality filenames.
 | `cit2ai.admin.inspect` | op | List NPCs, inspect state, and list personalities |
 | `cit2ai.admin.avatar` | op | Control the assistant avatar and camera |
 | `cit2ai.avatar.ask` | true | Address chat or `/ask` to the avatar |
+| `cit2ai.admin.trust` | op | Trust personality file hashes |
+| `cit2ai.admin.notify` | op | Receive alerts when a personality is refused or its hash changes |
 
 ## `config.yml` reference
 
@@ -201,6 +233,18 @@ Tab completion includes subcommands and personality filenames.
 | `database.mysql.pool.connection-timeout-ms` | `10000` | Wait for a pooled connection |
 | `database.mysql.pool.idle-timeout-ms` | `600000` | Idle connection timeout |
 | `database.mysql.pool.max-lifetime-ms` | `1800000` | Maximum connection lifetime |
+| `prompt-guard.enabled` | `true` | Validate and sanitize prompt text |
+| `prompt-guard.max-persona-chars` | `8000` | Maximum personality file length |
+| `prompt-guard.max-player-chars` | `500` | Maximum player chat length sent to the model |
+| `prompt-guard.blocked-persona` | `fallback` | `fallback` uses a safe default persona; `silent` skips the reply |
+| `prompt-guard.integrity.enabled` | `true` | Require personality files to match `.trusted.json` |
+| `prompt-guard.integrity.mismatch-action` | `block` | `block` or `warn` when a trusted hash changes |
+| `prompt-guard.output-filter.enabled` | `true` | Scan model replies before players see them |
+| `prompt-guard.output-filter.action` | `replace` | `replace` with a safe line, or `redact` matching spans |
+| `prompt-guard.url-allowlist` | empty | Host fragments allowed in personality or reply text |
+| `prompt-guard.extra-deny` | empty | Extra regex rules (`pattern`, optional `id` and `action`) |
+| `prompt-guard.extra-allow` | empty | Regexes that suppress a deny match |
+| `prompt-guard.rules.*` | see defaults | Per-category action: `block`, `strip`, or `warn` |
 | `defaults.allowed-actions` | all safe actions | Used when an NPC binding does not override actions |
 | `fallback-lines` | short stall lines | Used when Ollama is busy or unreachable |
 

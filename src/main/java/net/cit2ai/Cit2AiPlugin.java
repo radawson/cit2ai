@@ -29,6 +29,10 @@ import net.cit2ai.personality.NpcBindingStore;
 import net.cit2ai.personality.NpcProfile;
 import net.cit2ai.personality.Personality;
 import net.cit2ai.personality.PersonalityLibrary;
+import net.cit2ai.safety.FilePermissionAudit;
+import net.cit2ai.safety.PromptGuard;
+import net.cit2ai.safety.PromptGuardSettings;
+import net.cit2ai.safety.TrustedManifest;
 import net.cit2ai.storage.DatabasePool;
 import net.cit2ai.storage.DelegatingMemoryStore;
 import net.cit2ai.storage.LegacyMigrator;
@@ -50,6 +54,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -57,6 +62,8 @@ import java.util.logging.Level;
 
 public final class Cit2AiPlugin extends JavaPlugin {
     private PluginSettings settings;
+    private PromptGuardSettings promptGuardSettings;
+    private PromptGuard promptGuard;
     private PersonalityLibrary personalities;
     private NpcBindingStore bindings;
     private SqlMemoryStore memory;
@@ -80,6 +87,8 @@ public final class Cit2AiPlugin extends JavaPlugin {
         saveDefaultConfig();
         this.settings = PluginSettings.from(getConfig());
         this.avatarSettings = AvatarSettings.from(getConfig());
+        this.promptGuardSettings = PromptGuardSettings.from(getConfig(), getLogger());
+        this.promptGuard = new PromptGuard(promptGuardSettings);
         Path data = getDataFolder().toPath();
         try {
             Files.createDirectories(data.resolve("personalities"));
@@ -91,9 +100,12 @@ public final class Cit2AiPlugin extends JavaPlugin {
         }
 
         this.personalities = new PersonalityLibrary(data.resolve("personalities"));
+        attachPersonalityProtection();
         this.personalities.reload();
+        afterPersonalityLoad();
         this.storage = new StorageExecutor();
         this.brain = new OllamaBrainProvider(settings);
+        this.brain.setPromptGuard(promptGuard);
         this.sessions = new ConversationRegistry(Clock.systemUTC(), Duration.ofSeconds(settings.conversationTimeoutSeconds()));
         this.motion = new NpcMotionController(settings);
         this.actions = new SafeNpcActionExecutor(this);
@@ -216,7 +228,14 @@ public final class Cit2AiPlugin extends JavaPlugin {
         if (avatarRest != null) {
             avatarRest.start(avatarSettings);
         }
+        this.promptGuardSettings = PromptGuardSettings.from(getConfig(), getLogger());
+        this.promptGuard = new PromptGuard(promptGuardSettings);
+        if (brain != null) {
+            brain.setPromptGuard(promptGuard);
+        }
+        attachPersonalityProtection();
         personalities.reload();
+        afterPersonalityLoad();
         if (!storageReady.get() || bindings == null) {
             return;
         }
@@ -375,7 +394,54 @@ public final class Cit2AiPlugin extends JavaPlugin {
         }
     }
 
+    private void attachPersonalityProtection() {
+        Path folder = getDataFolder().toPath().resolve("personalities");
+        TrustedManifest manifest = new TrustedManifest(folder.resolve(promptGuardSettings.manifestFileName()));
+        personalities.attachProtection(promptGuard, manifest, promptGuardSettings, getLogger());
+    }
+
+    private void afterPersonalityLoad() {
+        if (promptGuardSettings.checkFilePermissions()) {
+            FilePermissionAudit.warn(personalities.folder(), getLogger());
+        }
+        List<String> safeFallbacks = new java.util.ArrayList<>();
+        for (String line : settings.fallbackLines()) {
+            String cleaned = promptGuard.sanitizePlayerFacing(line, "fallback-lines");
+            if (!cleaned.isBlank()) {
+                safeFallbacks.add(cleaned);
+            }
+        }
+        if (safeFallbacks.size() != settings.fallbackLines().size()) {
+            getLogger().warning("One or more fallback-lines were rewritten by the prompt guard.");
+        }
+        broadcastPersonalityAlerts();
+    }
+
+    public void broadcastPersonalityAlerts() {
+        List<String> alerts = personalities.lastReport().alerts();
+        if (alerts.isEmpty()) {
+            return;
+        }
+        Bukkit.getScheduler().runTask(this, () -> {
+            for (String alert : alerts) {
+                for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
+                    if (player.hasPermission("cit2ai.admin.notify")) {
+                        player.sendMessage("[cit2ai] " + alert);
+                    }
+                }
+            }
+        });
+    }
+
+    public List<String> trustPersonas(String nameOrAll) {
+        List<String> trusted = personalities.trust(nameOrAll);
+        afterPersonalityLoad();
+        return trusted;
+    }
+
     public PluginSettings settings() { return settings; }
+    public PromptGuardSettings promptGuardSettings() { return promptGuardSettings; }
+    public PromptGuard promptGuard() { return promptGuard; }
     public PersonalityLibrary personalities() { return personalities; }
     public NpcBindingStore bindings() { return bindings; }
     public SqlMemoryStore memory() { return memory; }

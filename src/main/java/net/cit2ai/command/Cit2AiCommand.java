@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
             "create", "assign", "personality", "personalities", "attach", "detach",
-            "reload", "list", "inspect", "memory", "status", "avatar", "delaymsg", "help"
+            "reload", "list", "inspect", "memory", "status", "avatar", "delaymsg", "persona", "help"
     );
 
     private final Cit2AiPlugin plugin;
@@ -58,6 +58,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             case "status" -> status(sender);
             case "avatar" -> new AvatarCommand(plugin).handle(sender, args);
             case "delaymsg" -> delayMsg(sender, args);
+            case "persona" -> persona(sender, args);
             default -> {
                 sender.sendMessage("Unknown subcommand. Use /cit2ai help.");
                 yield true;
@@ -369,6 +370,48 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private boolean persona(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            sender.sendMessage("Usage: /cit2ai persona <trust|verify> [name|all]");
+            return true;
+        }
+        String action = args[1].toLowerCase(Locale.ROOT);
+        if (action.equals("verify")) {
+            if (!sender.hasPermission("cit2ai.admin.inspect") && !sender.hasPermission("cit2ai.admin.trust")) {
+                sender.sendMessage("You cannot verify personalities.");
+                return true;
+            }
+            var statuses = plugin.personalities().verify();
+            if (statuses.isEmpty()) {
+                sender.sendMessage("No personality files found.");
+                return true;
+            }
+            for (var status : statuses) {
+                sender.sendMessage(status.line());
+            }
+            return true;
+        }
+        if (action.equals("trust")) {
+            if (!sender.hasPermission("cit2ai.admin.trust")) {
+                sender.sendMessage("You cannot trust personality files.");
+                return true;
+            }
+            if (args.length < 3) {
+                sender.sendMessage("Usage: /cit2ai persona trust <name|all>");
+                return true;
+            }
+            List<String> trusted = plugin.trustPersonas(args[2]);
+            if (trusted.isEmpty()) {
+                sender.sendMessage("No personality files were trusted. Validation may have refused them.");
+                return true;
+            }
+            sender.sendMessage("Trusted personalities: " + String.join(", ", trusted));
+            return true;
+        }
+        sender.sendMessage("Usage: /cit2ai persona <trust|verify> [name|all]");
+        return true;
+    }
+
     private void sendHelp(CommandSender sender) {
         sender.sendMessage("/cit2ai create <npcName> <personality> [type]");
         sender.sendMessage("/cit2ai assign <personality> [npc]");
@@ -385,6 +428,8 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage("/cit2ai delaymsg <npc> <message>");
         sender.sendMessage("/cit2ai delaymsg <npc> add [considering|thinking|fallback] <message>");
         sender.sendMessage("/cit2ai delaymsg <npc> clear [considering|thinking|fallback]");
+        sender.sendMessage("/cit2ai persona trust <name|all>");
+        sender.sendMessage("/cit2ai persona verify");
         sender.sendMessage("/talk [message]");
         sender.sendMessage("/ask [message]");
     }
@@ -544,6 +589,14 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && sub.equals("memory")) {
             return prefix(List.of("list", "clear"), args[1]);
+        }
+        if (args.length == 2 && sub.equals("persona")) {
+            return prefix(List.of("trust", "verify"), args[1]);
+        }
+        if (args.length == 3 && sub.equals("persona") && args[1].equalsIgnoreCase("trust")) {
+            List<String> names = new ArrayList<>(plugin.personalities().names());
+            names.add("all");
+            return prefix(names, args[2]);
         }
         if (args.length == 3 && sub.equals("memory") && args[1].equalsIgnoreCase("clear")) {
             return prefix(List.of("player", "npc"), args[2]);

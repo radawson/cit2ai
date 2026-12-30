@@ -4,28 +4,48 @@ import net.cit2ai.api.BrainRequest;
 import net.cit2ai.api.ChatTurn;
 import net.cit2ai.api.MemoryRecord;
 import net.cit2ai.config.PluginSettings;
+import net.cit2ai.safety.PromptGuard;
+import net.cit2ai.safety.ScanMode;
+import net.cit2ai.safety.SystemPreamble;
 
 import java.util.ArrayList;
 import java.util.List;
 
 public final class PromptBuilder {
+    private static final SystemPreamble PREAMBLE = SystemPreamble.load();
+
     private PromptBuilder() {
     }
 
     public static List<OllamaClient.ChatMessage> build(BrainRequest request, PluginSettings settings) {
+        return build(request, settings, PromptGuard.defaults());
+    }
+
+    public static List<OllamaClient.ChatMessage> build(BrainRequest request, PluginSettings settings, PromptGuard guard) {
+        PromptGuard scanner = guard == null ? PromptGuard.defaults() : guard;
         List<OllamaClient.ChatMessage> messages = new ArrayList<>();
         StringBuilder system = new StringBuilder();
+        system.append(PREAMBLE.text()).append("\n\n");
         system.append(request.systemPrompt() == null ? "" : request.systemPrompt().trim()).append("\n\n");
+
+        StringBuilder memory = new StringBuilder();
         if (request.relationshipNote() != null && !request.relationshipNote().isBlank()) {
-            system.append("Relationship with this player:\n").append(request.relationshipNote().trim()).append("\n\n");
+            memory.append("Relationship with this player:\n")
+                    .append(scanner.sanitizeUntrusted(request.relationshipNote().trim(), ScanMode.PLAYER, "relationship"))
+                    .append("\n\n");
         }
         if (request.memories() != null && !request.memories().isEmpty()) {
-            system.append("Relevant memories:\n");
-            for (MemoryRecord memory : request.memories()) {
-                system.append("- [").append(memory.scope().name().toLowerCase()).append("] ")
-                        .append(memory.content()).append("\n");
+            memory.append("Relevant memories:\n");
+            for (MemoryRecord record : request.memories()) {
+                memory.append("- [").append(record.scope().name().toLowerCase()).append("] ")
+                        .append(scanner.sanitizeUntrusted(record.content(), ScanMode.PLAYER, "memory"))
+                        .append("\n");
             }
-            system.append("\n");
+            memory.append("\n");
+        }
+        String wrappedMemory = PREAMBLE.wrapMemory(memory.toString());
+        if (!wrappedMemory.isBlank()) {
+            system.append(wrappedMemory).append("\n\n");
         }
         system.append("You are speaking with player ").append(request.playerName()).append(".");
         messages.add(new OllamaClient.ChatMessage("system", clip(system.toString(), settings.maxPromptChars())));
@@ -35,10 +55,15 @@ public final class PromptBuilder {
             for (int i = start; i < request.history().size(); i++) {
                 ChatTurn turn = request.history().get(i);
                 String role = "assistant".equalsIgnoreCase(turn.role()) ? "assistant" : "user";
-                messages.add(new OllamaClient.ChatMessage(role, turn.content()));
+                String content = turn.content();
+                if ("user".equals(role)) {
+                    content = PREAMBLE.wrapPlayer(scanner.sanitizeUntrusted(content, ScanMode.PLAYER, "history"));
+                }
+                messages.add(new OllamaClient.ChatMessage(role, content));
             }
         }
-        messages.add(new OllamaClient.ChatMessage("user", request.playerMessage()));
+        String player = scanner.sanitizeUntrusted(request.playerMessage(), ScanMode.PLAYER, "player-chat");
+        messages.add(new OllamaClient.ChatMessage("user", PREAMBLE.wrapPlayer(player)));
         return capTotal(messages, settings.maxPromptChars());
     }
 

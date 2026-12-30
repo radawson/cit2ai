@@ -5,7 +5,9 @@ import net.cit2ai.api.ActionRequest;
 import net.cit2ai.api.AiBrainProvider;
 import net.cit2ai.api.BrainRequest;
 import net.cit2ai.api.BrainResponse;
+import net.cit2ai.api.MemoryDraft;
 import net.cit2ai.config.PluginSettings;
+import net.cit2ai.safety.PromptGuard;
 
 import java.util.Map;
 import java.util.UUID;
@@ -22,6 +24,7 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
     private final AtomicBoolean reachable = new AtomicBoolean(false);
     private final ModelLoadMonitor modelLoad;
     private final AtomicBoolean warming = new AtomicBoolean(false);
+    private volatile PromptGuard promptGuard = PromptGuard.defaults();
 
     public OllamaBrainProvider(PluginSettings settings) {
         this(settings, new OllamaClient(settings), new GenerationQueue(
@@ -43,6 +46,10 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
         this.modelLoad = new ModelLoadMonitor(client, settings.delayFeedback().modelStatusCacheMs());
         refreshReachable();
         modelLoad.refreshAsync();
+    }
+
+    public void setPromptGuard(PromptGuard promptGuard) {
+        this.promptGuard = promptGuard == null ? PromptGuard.defaults() : promptGuard;
     }
 
     public GenerationQueue queue() {
@@ -98,22 +105,30 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
         Long last = lastPlayerRequest.get(request.playerId());
         if (last != null && now - last < settings.playerCooldownMs()) {
             return CompletableFuture.completedFuture(
-                    BrainResponse.fallback(fallbackLines.next(request.npcId()), "cooldown")
+                    BrainResponse.fallback(
+                            promptGuard.sanitizePlayerFacing(fallbackLines.next(request.npcId()), "fallback"),
+                            "cooldown"
+                    )
             );
         }
         lastPlayerRequest.put(request.playerId(), now);
 
-        return queue.submit(() -> client.chat(PromptBuilder.build(request, settings))
+        return queue.submit(() -> client.chat(PromptBuilder.build(request, settings, promptGuard))
                 .thenApply(raw -> {
                     ActionRequest parsed = ActionParser.parse(raw);
-                    fallbackLines.remember(request.npcId(), parsed.say());
+                    String say = promptGuard.filterOutput(parsed.say());
+                    MemoryDraft memory = filterMemory(parsed.memory());
+                    fallbackLines.remember(request.npcId(), say);
                     reachable.set(true);
                     modelLoad.markLoaded();
-                    return BrainResponse.spoken(parsed.say(), parsed.action(), parsed.target(), parsed.memory());
+                    return BrainResponse.spoken(say, parsed.action(), parsed.target(), memory);
                 }))
                 .exceptionally(ex -> {
                     reachable.set(false);
-                    return BrainResponse.fallback(fallbackLines.next(request.npcId()), rootMessage(ex));
+                    return BrainResponse.fallback(
+                            promptGuard.sanitizePlayerFacing(fallbackLines.next(request.npcId()), "fallback"),
+                            rootMessage(ex)
+                    );
                 });
     }
 
@@ -159,6 +174,27 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
     @Override
     public void close() {
         queue.close();
+    }
+
+    private MemoryDraft filterMemory(MemoryDraft memory) {
+        if (memory == null) {
+            return MemoryDraft.empty();
+        }
+        return new MemoryDraft(
+                safeMemory(memory.playerNote()),
+                safeMemory(memory.worldFact())
+        );
+    }
+
+    private String safeMemory(String note) {
+        if (note == null || note.isBlank()) {
+            return "";
+        }
+        String filtered = promptGuard.filterOutput(note);
+        if (filtered.equals(promptGuard.settings().outputSafeLine())) {
+            return "";
+        }
+        return filtered;
     }
 
     private static String rootMessage(Throwable ex) {

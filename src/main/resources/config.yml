@@ -53,6 +53,36 @@ memory:
   summarize-interval-seconds: 20
 
 # Personality text stays in plugins/cit2ai/personalities/*.md and *.txt.
+# prompt-guard validates those files, pins SHA-256 hashes, and sanitizes player chat.
+prompt-guard:
+  enabled: true
+  max-persona-chars: 8000
+  max-player-chars: 500
+  max-output-chars: 400
+  blocked-persona: fallback
+  check-file-permissions: true
+  integrity:
+    enabled: true
+    mismatch-action: block
+    manifest: ".trusted.json"
+  output-filter:
+    enabled: true
+    action: replace
+    safe-line: "I'd rather not say that."
+  url-allowlist: []
+  extra-deny: []
+  extra-allow: []
+  rules:
+    injection: block
+    commands: block
+    urls: block
+    secrets: block
+    hidden: strip
+    comments: strip
+    base64: warn
+    impersonation: block
+    length: block
+
 # NPC bindings, conversation history, memories, embeddings, and summaries live in SQL.
 # sqlite is the zero-config default. mysql also covers MariaDB.
 database:
