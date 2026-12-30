@@ -55,6 +55,15 @@ public final class SchemaInstaller {
                     """.formatted(tables.npcEmotes(), dialect.booleanType()));
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS %s (
+                        npc_uuid VARCHAR(36) NOT NULL,
+                        kind VARCHAR(32) NOT NULL,
+                        sort_order INTEGER NOT NULL,
+                        message TEXT NOT NULL,
+                        PRIMARY KEY (npc_uuid, kind, sort_order)
+                    )
+                    """.formatted(tables.npcDelayMessages()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
                         id %s,
                         npc_uuid VARCHAR(36) NOT NULL,
                         player_uuid VARCHAR(36) NOT NULL,

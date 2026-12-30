@@ -36,6 +36,13 @@ class OllamaClientTest {
                     """);
         });
         server.createContext("/api/embeddings", exchange -> write(exchange, 200, "{\"embedding\":[0.1,0.2,0.3]}"));
+        server.createContext("/api/ps", exchange -> write(exchange, 200, """
+                {"models":[{"name":"qwen3:14b","model":"qwen3:14b"}]}
+                """));
+        server.createContext("/api/generate", exchange -> {
+            lastChatBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            write(exchange, 200, "{\"model\":\"qwen3:14b\",\"response\":\"\",\"done\":true}");
+        });
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
     }
@@ -58,6 +65,12 @@ class OllamaClientTest {
         assertEquals(3, embedding.length);
         assertEquals(0.2f, embedding[1], 0.0001);
         assertTrue(client.ping().get(3, TimeUnit.SECONDS));
+        assertTrue(client.chatModelLoaded().get(3, TimeUnit.SECONDS));
+        client.warmupChatModel().get(3, TimeUnit.SECONDS);
+        assertTrue(lastChatBody.contains("\"prompt\":\"\""));
+        assertTrue(lastChatBody.contains("\"keep_alive\":\"1m\""));
+        assertFalse(OllamaClient.readChatModelLoaded("{\"models\":[]}", "qwen3:14b"));
+        assertTrue(OllamaClient.modelNameMatches("qwen3:latest", "qwen3"));
     }
 
     @Test

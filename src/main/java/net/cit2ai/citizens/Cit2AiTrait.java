@@ -31,6 +31,7 @@ public final class Cit2AiTrait extends Trait {
             return;
         }
         Cit2AiPlugin plugin = JavaPlugin.getPlugin(Cit2AiPlugin.class);
+        plugin.warmupIfConfigured();
         plugin.conversations().startFromClick(event.getClicker(), getNPC());
     }
 

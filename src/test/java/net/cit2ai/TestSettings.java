@@ -1,6 +1,7 @@
 package net.cit2ai;
 
 import net.cit2ai.api.ActionType;
+import net.cit2ai.config.DelayFeedbackSettings;
 import net.cit2ai.config.PluginSettings;
 import net.cit2ai.personality.EmoteDefinition;
 import net.cit2ai.storage.DatabaseSettings;
@@ -54,7 +55,8 @@ public final class TestSettings {
                 "none",
                 "wait",
                 "thinking {npc}",
-                DatabaseSettings.sqlite("memory.db", "cit2ai_")
+                DatabaseSettings.sqlite("memory.db", "cit2ai_"),
+                DelayFeedbackSettings.defaults()
         );
     }
 }

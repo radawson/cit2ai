@@ -44,7 +44,8 @@ public final class PersonalityLibrary {
                         continue;
                     }
                     String text = Files.readString(path, StandardCharsets.UTF_8);
-                    loaded.put(name.get(), new Personality(name.get(), fileName, text));
+                    PersonalityFrontMatter.Parsed parsed = PersonalityFrontMatter.parse(text);
+                    loaded.put(name.get(), new Personality(name.get(), fileName, parsed.body(), parsed.delayMessages()));
                 }
             }
             this.personalities = Collections.unmodifiableMap(loaded);

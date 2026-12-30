@@ -98,6 +98,46 @@ public final class OllamaClient {
                 .exceptionally(ex -> false);
     }
 
+    public CompletableFuture<Boolean> chatModelLoaded() {
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(settings.ollamaBaseUrl() + "/api/ps"))
+                .timeout(Duration.ofMillis(settings.connectTimeoutMs()))
+                .GET()
+                .build();
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .thenApply(response -> {
+                    if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                        throw new CompletionException(new IOException(
+                                "Ollama /api/ps returned HTTP " + response.statusCode()
+                        ));
+                    }
+                    return readChatModelLoaded(response.body(), settings.chatModel());
+                });
+    }
+
+    public CompletableFuture<Void> warmupChatModel() {
+        JsonObject body = new JsonObject();
+        body.addProperty("model", settings.chatModel());
+        body.addProperty("prompt", "");
+        body.addProperty("stream", false);
+        body.addProperty("keep_alive", settings.keepAlive());
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(settings.ollamaBaseUrl() + "/api/generate"))
+                .timeout(Duration.ofMillis(settings.warmupTimeoutMs()))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                .build();
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .thenApply(response -> {
+                    if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                        throw new CompletionException(new IOException(
+                                "Ollama /api/generate warmup returned HTTP " + response.statusCode() + ": " + response.body()
+                        ));
+                    }
+                    return null;
+                });
+    }
+
     private CompletableFuture<String> post(String path, String json) {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(settings.ollamaBaseUrl() + path))
@@ -114,6 +154,48 @@ public final class OllamaClient {
                     }
                     return response.body();
                 });
+    }
+
+    static boolean readChatModelLoaded(String body, String chatModel) {
+        JsonObject root = JsonParser.parseString(body).getAsJsonObject();
+        JsonArray models = root.getAsJsonArray("models");
+        if (models == null || chatModel == null || chatModel.isBlank()) {
+            return false;
+        }
+        for (JsonElement element : models) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject model = element.getAsJsonObject();
+            if (modelNameMatches(text(model, "name"), chatModel) || modelNameMatches(text(model, "model"), chatModel)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean modelNameMatches(String loaded, String requested) {
+        if (loaded == null || requested == null || loaded.isBlank() || requested.isBlank()) {
+            return false;
+        }
+        if (loaded.equalsIgnoreCase(requested)) {
+            return true;
+        }
+        String loadedBase = stripLatest(loaded);
+        String requestedBase = stripLatest(requested);
+        return loadedBase.equalsIgnoreCase(requestedBase);
+    }
+
+    private static String stripLatest(String name) {
+        String trimmed = name.trim();
+        if (trimmed.toLowerCase().endsWith(":latest")) {
+            return trimmed.substring(0, trimmed.length() - 7);
+        }
+        return trimmed;
+    }
+
+    private static String text(JsonObject object, String key) {
+        return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : "";
     }
 
     String readChatContent(String body) {

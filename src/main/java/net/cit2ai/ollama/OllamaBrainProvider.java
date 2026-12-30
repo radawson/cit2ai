@@ -20,6 +20,8 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
     private final FallbackLines fallbackLines;
     private final Map<UUID, Long> lastPlayerRequest = new ConcurrentHashMap<>();
     private final AtomicBoolean reachable = new AtomicBoolean(false);
+    private final ModelLoadMonitor modelLoad;
+    private final AtomicBoolean warming = new AtomicBoolean(false);
 
     public OllamaBrainProvider(PluginSettings settings) {
         this(settings, new OllamaClient(settings), new GenerationQueue(
@@ -38,7 +40,9 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
         this.client = client;
         this.queue = queue;
         this.fallbackLines = fallbackLines;
+        this.modelLoad = new ModelLoadMonitor(client, settings.delayFeedback().modelStatusCacheMs());
         refreshReachable();
+        modelLoad.refreshAsync();
     }
 
     public GenerationQueue queue() {
@@ -51,6 +55,41 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
 
     public void refreshReachable() {
         client.ping().thenAccept(reachable::set);
+        modelLoad.refreshIfStale();
+    }
+
+    public ModelLoadMonitor modelLoad() {
+        return modelLoad;
+    }
+
+    public boolean chatModelKnownCold() {
+        return modelLoad.knownCold();
+    }
+
+    public boolean likelySlowReply() {
+        return queue.isBusy() || modelLoad.knownCold();
+    }
+
+    public void warmupChatModel() {
+        if (!warming.compareAndSet(false, true)) {
+            return;
+        }
+        if (modelLoad.knownLoaded()) {
+            warming.set(false);
+            return;
+        }
+        queue.submit(() -> client.warmupChatModel().thenApply(ignored -> {
+            modelLoad.markLoaded();
+            reachable.set(true);
+            return Boolean.TRUE;
+        })).whenComplete((ignored, error) -> {
+            warming.set(false);
+            if (error != null) {
+                reachable.set(false);
+            } else {
+                modelLoad.refreshAsync();
+            }
+        });
     }
 
     @Override
@@ -69,6 +108,7 @@ public final class OllamaBrainProvider implements AiBrainProvider, AutoCloseable
                     ActionRequest parsed = ActionParser.parse(raw);
                     fallbackLines.remember(request.npcId(), parsed.say());
                     reachable.set(true);
+                    modelLoad.markLoaded();
                     return BrainResponse.spoken(parsed.say(), parsed.action(), parsed.target(), parsed.memory());
                 }))
                 .exceptionally(ex -> {

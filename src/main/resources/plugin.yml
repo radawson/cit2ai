@@ -9,7 +9,7 @@ softdepend: [WorldGuard]
 commands:
   cit2ai:
     description: Create, assign, and manage conversational Citizens NPCs.
-    usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status|avatar>
+    usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status|avatar|delaymsg>
     permission: cit2ai.admin
   talk:
     description: Start or continue a conversation with a nearby cit2ai NPC.

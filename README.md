@@ -64,8 +64,30 @@ Older `plugins/cit2ai/npcs/<npc-uuid>.yml` files are imported once and then kept
 1. Right-click a Citizens NPC that has the `cit2ai` trait, or run `/talk <message>` near one.
 2. The NPC faces the player and pauses its current navigation.
 3. Chat from that player is captured through Paper's `AsyncChatEvent`. Ordinary server chat never goes to Ollama.
-4. The reply is delivered privately with Adventure components unless `conversation.bystanders-hear` is enabled.
-5. When the session times out, the player walks away, or the player disconnects, the NPC resumes its previous route.
+4. If the reply is not ready after `conversation.delay-indicator-ms` (default 1.5 s), the player sees a considering line such as `{name} is considering...`. The line is sent immediately when Ollama reports the chat model is unloaded or the generation queue is already busy. A still-thinking follow-up can appear once after `conversation.delay-followup-ms`. Neither line is sent if the reply arrives first, and neither is sent after the reply.
+5. The reply is delivered privately with Adventure components unless `conversation.bystanders-hear` is enabled. Timeouts and Ollama errors use a configurable fallback line instead of leaving the player without feedback.
+6. When the session times out, the player walks away, or the player disconnects, the NPC resumes its previous route.
+
+Delay lines resolve in this order: per-NPC override, personality file or `delay-messages.personalities.<name>`, then the server-wide lists. Each level can provide several lines; one is picked at random. Placeholders are `{name}` (NPC display name), `{npc}` (same value), and `{player}`. MiniMessage color tags such as `<gray>` work the same way as the other `messages` entries.
+
+Personality files may start with optional front matter. The body after the closing fence is the personality text:
+
+```markdown
+---
+delay-messages:
+  considering:
+    - "<gray>{name} squints at the horizon...</gray>"
+  thinking:
+    - "<gray>{name} is still turning that over...</gray>"
+  fallback:
+    - "<gray>{name} lost the thread of the tale. Try again in a moment.</gray>"
+---
+You are a pirate captain. Stay in character at all times.
+```
+
+`/cit2ai delaymsg <npc> <message>` stores a considering override on that NPC. `/cit2ai delaymsg <npc> add thinking <message>` appends a still-thinking line. `/cit2ai delaymsg <npc> clear` removes the NPC override so personality and server defaults apply again. Overrides persist in SQL with the other NPC binding data.
+
+On enable, and optionally when a player approaches or right-clicks an NPC, cit2ai can preload the chat model with an empty Ollama prompt and the configured `keep-alive`. Warm-up runs off the main thread.
 
 ## Safe actions
 
@@ -106,6 +128,10 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai status` | Show Ollama reachability, queue state, and loaded personalities |
 | `/cit2ai avatar ...` | Spawn, move, and photograph with the assistant avatar |
 | `/ask [message]` | Address a message to the assistant avatar |
+| `/cit2ai delaymsg [npc]` | Show NPC, personality, and resolved delay messages |
+| `/cit2ai delaymsg <npc> <message>` | Set the NPC considering override |
+| `/cit2ai delaymsg <npc> add [considering\|thinking\|fallback] <message>` | Append an NPC delay line |
+| `/cit2ai delaymsg <npc> clear [considering\|thinking\|fallback]` | Clear NPC delay overrides |
 
 NPC arguments accept a Citizens id, UUID, or name. If omitted, the command uses the selected NPC, then the nearest cit2ai NPC.
 
@@ -139,12 +165,25 @@ Tab completion includes subcommands and personality filenames.
 | `ollama.max-output-tokens` | `256` | `num_predict` cap |
 | `ollama.max-context-tokens` | `4096` | `num_ctx` cap |
 | `ollama.max-prompt-chars` | `12000` | Prompt character cap |
+| `ollama.keep-alive` | `10m` | How long Ollama keeps the chat model loaded after a request |
+| `ollama.model-status-cache-ms` | `2000` | Cache lifetime for `/api/ps` loaded-model checks |
+| `ollama.warmup-on-enable` | `true` | Preload the chat model when the plugin enables |
+| `ollama.warmup-on-approach` | `true` | Preload when a player approaches or right-clicks an NPC |
+| `ollama.warmup-timeout-ms` | `120000` | HTTP timeout for the preload request |
 | `queue.max-active-generations` | `1` | Concurrent Ollama generations |
 | `queue.max-queued-generations` | `8` | Waiting generations before fallback |
 | `conversation.timeout-seconds` | `45` | Idle session timeout |
 | `conversation.max-distance` | `8.0` | Maximum talk distance |
 | `conversation.player-cooldown-ms` | `1500` | Per-player generation cooldown |
 | `conversation.bystanders-hear` | `false` | Whether nearby players hear replies |
+| `conversation.delay-indicator-ms` | `1500` | Wait before showing the considering line |
+| `conversation.delay-indicator-immediate-when-slow` | `true` | Show the considering line at once if the model is cold or the request is queued |
+| `conversation.delay-followup-enabled` | `true` | Whether to send one still-thinking follow-up |
+| `conversation.delay-followup-ms` | `15000` | Wait before the still-thinking follow-up |
+| `delay-messages.considering` | `{name} is considering...` | Server-wide considering lines |
+| `delay-messages.thinking` | `{name} is still thinking...` | Server-wide still-thinking lines |
+| `delay-messages.fallback` | short timeout line | Server-wide timeout and error lines |
+| `delay-messages.personalities.<name>` | unset | Optional per-personality delay lines |
 | `follow.duration-seconds` | `8` | Maximum follow time |
 | `follow.max-distance` | `10.0` | Maximum follow distance |
 | `memory.database-file` | `memory.db` | Legacy SQLite filename; used when `database.sqlite.file` is unset |
