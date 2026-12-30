@@ -403,7 +403,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         NpcBinding binding = plugin.bindings().getOrCreate(npc.getUniqueId(), npc.getName());
-        if (args.length == 2) {
+        if (args.length < 3) {
             sendDelayMessages(sender, npc, binding);
             return true;
         }

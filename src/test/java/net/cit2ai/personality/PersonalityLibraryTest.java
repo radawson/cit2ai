@@ -70,4 +70,20 @@ class PersonalityLibraryTest {
         assertEquals("{name} lost the thread of the tale.", pirate.delayMessages().fallback().getFirst());
         assertFalse(pirate.text().contains("delay-messages"));
     }
+
+    @Test
+    void emptyFrontMatterDoesNotAbortReload() throws Exception {
+        Files.writeString(tempDir.resolve("empty.md"), """
+                ---
+                ---
+                You are a quiet guard.
+                """, StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("smith.txt"), "You are a smith.", StandardCharsets.UTF_8);
+        PersonalityLibrary library = new PersonalityLibrary(tempDir);
+        library.reload();
+
+        assertEquals("You are a quiet guard.", library.find("empty").orElseThrow().text());
+        assertTrue(library.find("empty").orElseThrow().delayMessages().isEmpty());
+        assertEquals("You are a smith.", library.find("smith").orElseThrow().text());
+    }
 }

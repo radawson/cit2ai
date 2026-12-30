@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class ConversationService {
     private final Cit2AiPlugin plugin;
@@ -32,6 +33,8 @@ public final class ConversationService {
     private final Map<UUID, String> lastConsidering = new ConcurrentHashMap<>();
     private final Map<UUID, String> lastThinking = new ConcurrentHashMap<>();
     private final Map<UUID, String> lastFallback = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> activeRequestIds = new ConcurrentHashMap<>();
+    private final AtomicLong requestIds = new AtomicLong();
 
     public ConversationService(Cit2AiPlugin plugin) {
         this.plugin = plugin;
@@ -59,6 +62,9 @@ public final class ConversationService {
             return false;
         }
         plugin.motion().beginConversation(npc, player);
+        if (result == ConversationRegistry.StartResult.SWITCHED) {
+            cancelDelayWatch(player.getUniqueId());
+        }
         if (result == ConversationRegistry.StartResult.STARTED || result == ConversationRegistry.StartResult.SWITCHED) {
             player.sendMessage(render(plugin.settings().sessionStarted(), displayName(npc)));
             if (greet) {
@@ -110,6 +116,10 @@ public final class ConversationService {
             session.setGenerating(false);
             return;
         }
+        if (session.generating()) {
+            player.sendMessage(miniMessage.deserialize(plugin.settings().cooldown()));
+            return;
+        }
         plugin.sessions().touch(player.getUniqueId());
         plugin.motion().keepFacing(npc, player);
         session.setGenerating(true);
@@ -121,7 +131,8 @@ public final class ConversationService {
         UUID playerId = player.getUniqueId();
         String playerName = player.getName();
         String npcName = displayName(npc);
-        int requestId = session.nextRequest();
+        long requestId = requestIds.incrementAndGet();
+        activeRequestIds.put(playerId, requestId);
         startDelayWatch(player, npc, profile, playerName, requestId);
 
         plugin.brain().embed(message).thenCompose(embedding -> plugin.storageCall(() -> {
@@ -153,7 +164,7 @@ public final class ConversationService {
                     ? BrainResponse.fallback("Give me a moment, I lost my train of thought.", "error")
                     : response;
             Bukkit.getScheduler().runTask(plugin, () -> {
-                if (session.requestSeq() != requestId) {
+                if (!isActiveRequest(playerId, npcId, requestId)) {
                     return;
                 }
                 completeDelayWatch(playerId);
@@ -279,7 +290,7 @@ public final class ConversationService {
         }
     }
 
-    private void startDelayWatch(Player player, NPC npc, NpcProfile profile, String playerName, int requestId) {
+    private void startDelayWatch(Player player, NPC npc, NpcProfile profile, String playerName, long requestId) {
         UUID playerId = player.getUniqueId();
         ReplyDelayWatch watch = delayWatches.computeIfAbsent(playerId, ignored -> new ReplyDelayWatch(bukkitScheduler()));
         var delay = plugin.settings().delayFeedback();
@@ -315,13 +326,16 @@ public final class ConversationService {
     private void showDelayLine(
             UUID playerId,
             UUID npcId,
-            int requestId,
+            long requestId,
             List<String> lines,
             Map<UUID, String> lastLines,
             String playerName
     ) {
+        if (!isActiveRequest(playerId, npcId, requestId)) {
+            return;
+        }
         Optional<ConversationSession> maybeSession = plugin.sessions().session(playerId);
-        if (maybeSession.isEmpty() || maybeSession.get().requestSeq() != requestId || !maybeSession.get().generating()) {
+        if (maybeSession.isEmpty() || !maybeSession.get().generating()) {
             return;
         }
         ReplyDelayWatch watch = delayWatches.get(playerId);
@@ -352,11 +366,21 @@ public final class ConversationService {
         deliverStatus(player, npc, picked, playerName);
     }
 
+    private boolean isActiveRequest(UUID playerId, UUID npcId, long requestId) {
+        Long active = activeRequestIds.get(playerId);
+        if (active == null || active != requestId) {
+            return false;
+        }
+        Optional<ConversationSession> session = plugin.sessions().session(playerId);
+        return session.isPresent() && session.get().npcId().equals(npcId);
+    }
+
     private void completeDelayWatch(UUID playerId) {
         ReplyDelayWatch watch = delayWatches.get(playerId);
         if (watch != null) {
             watch.complete();
         }
+        activeRequestIds.remove(playerId);
     }
 
     private void cancelDelayWatch(UUID playerId) {
@@ -364,6 +388,7 @@ public final class ConversationService {
         if (watch != null) {
             watch.cancel();
         }
+        activeRequestIds.remove(playerId);
         lastConsidering.remove(playerId);
         lastThinking.remove(playerId);
         lastFallback.remove(playerId);

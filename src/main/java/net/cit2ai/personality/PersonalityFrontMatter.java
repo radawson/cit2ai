@@ -33,8 +33,9 @@ public final class PersonalityFrontMatter {
         if (close < 0) {
             return new Parsed(text.trim(), DelayMessageSet.empty());
         }
-        String yaml = text.substring(4, close);
-        String body = text.substring(close + 4);
+        String yaml = close <= 4 ? "" : text.substring(4, close);
+        int bodyStart = Math.min(text.length(), close + 4);
+        String body = text.substring(bodyStart);
         if (body.startsWith("\n")) {
             body = body.substring(1);
         }
