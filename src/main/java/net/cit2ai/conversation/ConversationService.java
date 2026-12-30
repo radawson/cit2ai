@@ -369,6 +369,7 @@ public final class ConversationService {
         if (picked.isBlank()) {
             return;
         }
+        picked = plugin.promptGuard().sanitizePlayerFacing(picked, "delay-message");
         lastLines.put(playerId, picked);
         deliverStatus(online, current, picked, playerName);
     }
@@ -380,6 +381,7 @@ public final class ConversationService {
                     ? "{name} pauses, then cannot find the words. Try again in a moment."
                     : plugin.settings().delayFeedback().serverMessages().fallback().getFirst();
         }
+        picked = plugin.promptGuard().sanitizePlayerFacing(picked, "delay-fallback");
         lastFallback.put(player.getUniqueId(), picked);
         deliverStatus(player, npc, picked, playerName);
     }

@@ -354,6 +354,9 @@ public final class Cit2AiPlugin extends JavaPlugin {
                 settings.delayFeedback().personalityMessages(profile.personalityName()),
                 settings.delayFeedback().serverMessages()
         );
+        if (promptGuard != null) {
+            resolved = promptGuard.sanitizeDelayMessages(resolved, "delay-messages");
+        }
         return profile.withDelayMessages(resolved);
     }
 

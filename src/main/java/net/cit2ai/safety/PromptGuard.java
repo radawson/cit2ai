@@ -1,5 +1,7 @@
 package net.cit2ai.safety;
 
+import net.cit2ai.conversation.DelayMessageSet;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -143,6 +145,26 @@ public final class PromptGuard {
             return settings.outputSafeLine();
         }
         return result.text();
+    }
+
+    public DelayMessageSet sanitizeDelayMessages(DelayMessageSet messages, String source) {
+        DelayMessageSet input = messages == null ? DelayMessageSet.empty() : messages;
+        return new DelayMessageSet(
+                sanitizeDelayLines(input.considering(), source + "#considering"),
+                sanitizeDelayLines(input.thinking(), source + "#thinking"),
+                sanitizeDelayLines(input.fallback(), source + "#fallback")
+        );
+    }
+
+    private List<String> sanitizeDelayLines(List<String> lines, String source) {
+        List<String> cleaned = new ArrayList<>();
+        for (String line : lines) {
+            String safe = sanitizePlayerFacing(line, source);
+            if (!safe.isBlank()) {
+                cleaned.add(safe);
+            }
+        }
+        return cleaned;
     }
 
     private PromptAction lengthAction(ScanMode mode) {

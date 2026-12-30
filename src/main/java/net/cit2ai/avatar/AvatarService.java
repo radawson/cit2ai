@@ -2,6 +2,7 @@ package net.cit2ai.avatar;
 
 import net.cit2ai.Cit2AiPlugin;
 import net.cit2ai.camera.CameraMath;
+import net.cit2ai.safety.ScanMode;
 import net.cit2ai.camera.SnapshotService;
 import net.cit2ai.citizens.AvatarTrait;
 import net.citizensnpcs.api.CitizensAPI;
@@ -341,7 +342,8 @@ public final class AvatarService {
             return "Nothing to say.";
         }
         markActive();
-        String line = npc.getName() + ": " + message.trim();
+        String safe = safeAvatarSpeech(message);
+        String line = npc.getName() + ": " + safe;
         Location origin = npc.getEntity().getLocation();
         for (Player player : origin.getWorld().getPlayers()) {
             if (player.getLocation().distance(origin) <= settings.sayRadius()) {
@@ -349,8 +351,8 @@ public final class AvatarService {
             }
         }
         plugin.getLogger().info("[avatar] " + line);
-        publish("avatar_say", Map.of("channel", "public", "message", message.trim()));
-        return "Said: " + message.trim();
+        publish("avatar_say", Map.of("channel", "public", "message", safe));
+        return "Said: " + safe;
     }
 
     public String tell(String playerName, String message) {
@@ -366,11 +368,12 @@ public final class AvatarService {
             return "Player '" + playerName + "' is not online.";
         }
         markActive();
-        String line = npc.getName() + " whispers: " + message.trim();
+        String safe = safeAvatarSpeech(message);
+        String line = npc.getName() + " whispers: " + safe;
         player.sendMessage(line);
         plugin.getLogger().info("[avatar] " + line + " -> " + player.getName());
-        publish("avatar_say", Map.of("channel", "private", "player", player.getName(), "message", message.trim()));
-        return "Told " + player.getName() + ": " + message.trim();
+        publish("avatar_say", Map.of("channel", "private", "player", player.getName(), "message", safe));
+        return "Told " + player.getName() + ": " + safe;
     }
 
     public void onAddressedChat(Player player, String rawMessage) {
@@ -383,12 +386,17 @@ public final class AvatarService {
             return;
         }
         String text = AvatarChatAddressing.stripAddress(rawMessage, name);
+        if (plugin.promptGuard() != null) {
+            text = plugin.promptGuard().sanitizeUntrusted(text, ScanMode.PLAYER, "avatar-chat");
+        }
         Map<String, String> data = new LinkedHashMap<>();
         data.put("player", player.getName());
         data.put("uuid", player.getUniqueId().toString());
         data.put("world", player.getWorld().getName());
         data.put("message", text);
-        data.put("raw", rawMessage);
+        data.put("raw", plugin.promptGuard() == null
+                ? rawMessage
+                : plugin.promptGuard().sanitizeUntrusted(rawMessage, ScanMode.PLAYER, "avatar-chat"));
         publish("player_chat", data);
         markActive();
     }
@@ -1088,6 +1096,14 @@ public final class AvatarService {
                 System.currentTimeMillis()
         );
         saveState(state, sync);
+    }
+
+    private String safeAvatarSpeech(String message) {
+        String trimmed = message == null ? "" : message.trim();
+        if (plugin.promptGuard() == null) {
+            return trimmed;
+        }
+        return plugin.promptGuard().filterOutput(trimmed);
     }
 
     private void saveState(AvatarState state, boolean sync) {

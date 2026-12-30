@@ -486,6 +486,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage("Provide a delay message, or use clear.");
             return true;
         }
+        message = plugin.promptGuard().sanitizePlayerFacing(message, "delaymsg");
         DelayMessageSet updated = append
                 ? binding.delayMessages().append(kind, message)
                 : binding.delayMessages().replace(kind, List.of(message));

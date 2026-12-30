@@ -288,28 +288,9 @@ public final class PersonalityLibrary {
         }
         DelayMessageSet delayMessages = parsed.delayMessages();
         if (guard != null) {
-            delayMessages = sanitizeDelayMessages(delayMessages, fileName);
+            delayMessages = guard.sanitizeDelayMessages(delayMessages, fileName);
         }
         loaded.put(name, new Personality(name, fileName, parsed.body(), delayMessages));
-    }
-
-    private DelayMessageSet sanitizeDelayMessages(DelayMessageSet messages, String fileName) {
-        return new DelayMessageSet(
-                sanitizeDelayLines(messages.considering(), fileName + "#considering"),
-                sanitizeDelayLines(messages.thinking(), fileName + "#thinking"),
-                sanitizeDelayLines(messages.fallback(), fileName + "#fallback")
-        );
-    }
-
-    private List<String> sanitizeDelayLines(List<String> lines, String source) {
-        List<String> cleaned = new ArrayList<>();
-        for (String line : lines) {
-            String safe = guard.sanitizePlayerFacing(line, source);
-            if (!safe.isBlank()) {
-                cleaned.add(safe);
-            }
-        }
-        return cleaned;
     }
 
     private void logFindings(List<PromptFinding> findings) {
