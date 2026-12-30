@@ -53,6 +53,10 @@ public final class AvatarService {
     private Location lastCompanionLocation;
     private Location moveTarget;
     private boolean ticketsHeld;
+    private long motionEpoch;
+    private boolean moveChunkReady;
+    private boolean catchUpPending;
+    private long catchUpRetryAfterMs;
 
     public AvatarService(Cit2AiPlugin plugin, AvatarSettings settings) {
         this.plugin = plugin;
@@ -136,17 +140,31 @@ public final class AvatarService {
             return "WorldGuard blocked the avatar from entering that location.";
         }
         String npcName = name == null || name.isBlank() ? settings.defaultName() : name.trim();
+        stop("spawn");
         NPC existing = npc();
         if (existing != null) {
-            teleportLoaded(existing, location);
             applySafety(existing);
             markActive();
+            ChunkLoad ready = relocate(location);
             persistSoon();
+            if (ready == ChunkLoad.READY && existing.isSpawned()) {
+                return where();
+            }
+            if (ready == ChunkLoad.MISSING) {
+                return "Avatar spawn chunk is not generated at that location.";
+            }
+            return pendingAt("Avatar relocation pending", location);
+        }
+        ChunkLoad ready = spawnAt(location, npcName, null, false);
+        persistSoon();
+        NPC spawned = npc();
+        if (ready == ChunkLoad.READY && spawned != null && spawned.isSpawned()) {
             return where();
         }
-        spawnAt(location, npcName, null, false);
-        persistSoon();
-        return where();
+        if (ready == ChunkLoad.MISSING) {
+            return "Avatar spawn chunk is not generated at that location.";
+        }
+        return pendingAt("Avatar spawn pending", location);
     }
 
     public String despawn() {
@@ -157,7 +175,7 @@ public final class AvatarService {
         }
         tickets.releaseAll();
         ticketsHeld = false;
-        persist(false);
+        persist(false, false);
         return "Avatar despawned.";
     }
 
@@ -219,7 +237,7 @@ public final class AvatarService {
             applyLook(current, target.getYaw(), target.getPitch());
             job.transition(AvatarJob.Status.ARRIVED, "teleported");
             persistSoon();
-        }, () -> job.transition(AvatarJob.Status.BLOCKED, "destination chunk is not generated"));
+        }, () -> job.transition(AvatarJob.Status.BLOCKED, "destination chunk is not generated"), job);
         return job.summary();
     }
 
@@ -356,6 +374,9 @@ public final class AvatarService {
     }
 
     public void onAddressedChat(Player player, String rawMessage) {
+        if (player == null || !player.hasPermission("cit2ai.avatar.ask")) {
+            return;
+        }
         NPC npc = npc();
         String name = npc == null ? settings.defaultName() : npc.getName();
         if (!AvatarChatAddressing.addressedToAvatar(rawMessage, name)) {
@@ -376,10 +397,16 @@ public final class AvatarService {
         if (!companion || followTarget == null || !followTarget.equals(player.getUniqueId())) {
             return;
         }
+        String world = player.getWorld().getName();
+        if (world.equals(lastCompanionWorld)) {
+            return;
+        }
+        lastCompanionWorld = world;
+        lastCompanionLocation = player.getLocation().clone();
         NPC npc = requireSpawned();
         publish("companion_world", Map.of(
                 "player", player.getName(),
-                "world", player.getWorld().getName(),
+                "world", world,
                 "x", format(player.getLocation().getX()),
                 "y", format(player.getLocation().getY()),
                 "z", format(player.getLocation().getZ())
@@ -416,10 +443,13 @@ public final class AvatarService {
         if (npc != null && npc.isSpawned()) {
             npc.getNavigator().cancelNavigation();
         }
+        motionEpoch++;
         following = false;
         companion = false;
         followTarget = null;
         moveTarget = null;
+        moveChunkReady = false;
+        catchUpPending = false;
         jobs.cancelActive(reason == null ? "stopped" : reason);
         persistSoon();
         return "Avatar stopped.";
@@ -463,7 +493,7 @@ public final class AvatarService {
     }
 
     public void shutdown() {
-        persist(npc() != null && npc().isSpawned());
+        persist(npc() != null && npc().isSpawned(), true);
         tickets.releaseAll();
         snapshots.close();
     }
@@ -533,6 +563,7 @@ public final class AvatarService {
                 null
         ));
         moveTarget = target.clone();
+        moveChunkReady = false;
         loadChunkThen(target, () -> {
             NPC current = npc();
             if (current == null || !current.isSpawned()) {
@@ -541,7 +572,12 @@ public final class AvatarService {
             }
             current.getNavigator().setPaused(false);
             current.getNavigator().setTarget(target);
-        }, () -> job.transition(AvatarJob.Status.BLOCKED, "destination chunk is not generated"));
+            moveChunkReady = true;
+        }, () -> {
+            job.transition(AvatarJob.Status.BLOCKED, "destination chunk is not generated");
+            moveTarget = null;
+            moveChunkReady = false;
+        }, job);
         return job.summary();
     }
 
@@ -569,9 +605,13 @@ public final class AvatarService {
             moveTarget = null;
             return;
         }
+        if (!moveChunkReady) {
+            return;
+        }
         if (!npc.getNavigator().isNavigating() && age > 1500L) {
             job.transition(AvatarJob.Status.BLOCKED, "path blocked or cancelled");
             moveTarget = null;
+            moveChunkReady = false;
         }
     }
 
@@ -612,7 +652,7 @@ public final class AvatarService {
         }
         if (!sameWorld) {
             loadChunkThen(player.getLocation(), () -> teleportLoaded(npc, player.getLocation()), () -> {
-            });
+            }, jobs.active());
             return;
         }
         if (!npc.getNavigator().isNavigating()) {
@@ -632,14 +672,23 @@ public final class AvatarService {
     }
 
     private void catchUp(NPC npc, Player player) {
+        if (catchUpPending || System.currentTimeMillis() < catchUpRetryAfterMs) {
+            return;
+        }
         Location dest = standLocation(player);
         if (!worldGuard.allowed(dest)) {
             return;
         }
+        catchUpPending = true;
         holdTickets(dest);
         loadChunkThen(dest, () -> {
-            teleportLoaded(npc, dest);
-            applyLook(npc, player.getLocation().getYaw(), 0f);
+            catchUpPending = false;
+            NPC current = npc();
+            if (current == null || !current.isSpawned()) {
+                return;
+            }
+            teleportLoaded(current, dest);
+            applyLook(current, player.getLocation().getYaw(), 0f);
             publish("companion_catch_up", Map.of(
                     "player", player.getName(),
                     "world", dest.getWorld().getName(),
@@ -648,7 +697,9 @@ public final class AvatarService {
                     "z", format(dest.getZ())
             ));
         }, () -> {
-        });
+            catchUpPending = false;
+            catchUpRetryAfterMs = System.currentTimeMillis() + 2000L;
+        }, jobs.active());
     }
 
     private Location standLocation(Player player) {
@@ -768,7 +819,7 @@ public final class AvatarService {
         return String.format(Locale.ROOT, "%.2f", value);
     }
 
-    private void spawnAt(Location location, String name, UUID existingId, boolean fly) {
+    private ChunkLoad spawnAt(Location location, String name, UUID existingId, boolean fly) {
         NPC npc = existingId == null ? null : CitizensAPI.getNPCRegistry().getByUniqueId(existingId);
         if (npc == null) {
             npc = CitizensAPI.getNPCRegistry().createNPC(EntityType.PLAYER, name);
@@ -780,7 +831,7 @@ public final class AvatarService {
         npc.setFlyable(fly);
         holdTickets(location);
         Location spawn = location.clone();
-        loadChunkThen(spawn, () -> {
+        ChunkLoad ready = loadChunkThen(spawn, () -> {
             NPC current = npc();
             if (current == null) {
                 return;
@@ -793,8 +844,34 @@ public final class AvatarService {
             applySafety(current);
             applyLook(current, spawn.getYaw(), spawn.getPitch());
             persistSoon();
-        }, () -> plugin.getLogger().warning("Avatar spawn chunk is not generated at " + spawn));
+        }, () -> plugin.getLogger().warning("Avatar spawn chunk is not generated at " + spawn), null);
         markActive();
+        return ready;
+    }
+
+    private ChunkLoad relocate(Location location) {
+        holdTickets(location);
+        Location dest = location.clone();
+        return loadChunkThen(dest, () -> {
+            NPC current = npc();
+            if (current == null) {
+                return;
+            }
+            teleportLoaded(current, dest);
+            applySafety(current);
+            applyLook(current, dest.getYaw(), dest.getPitch());
+            persistSoon();
+        }, () -> plugin.getLogger().warning("Avatar spawn chunk is not generated at " + dest), null);
+    }
+
+    private static String pendingAt(String prefix, Location location) {
+        return String.format(Locale.ROOT,
+                "%s at world=%s x=%.3f y=%.3f z=%.3f",
+                prefix,
+                location.getWorld().getName(),
+                location.getX(),
+                location.getY(),
+                location.getZ());
     }
 
     private void teleportLoaded(NPC npc, Location target) {
@@ -853,22 +930,57 @@ public final class AvatarService {
         parameters.destinationTeleportMargin(-1);
     }
 
-    private void loadChunkThen(Location location, Runnable onLoaded, Runnable onMissing) {
+    private ChunkLoad loadChunkThen(Location location, Runnable onLoaded, Runnable onMissing, AvatarJob job) {
         World world = location.getWorld();
         int chunkX = location.getBlockX() >> 4;
         int chunkZ = location.getBlockZ() >> 4;
+        long epoch = motionEpoch;
         if (!world.isChunkGenerated(chunkX, chunkZ)) {
             onMissing.run();
+            return ChunkLoad.MISSING;
+        }
+        if (world.isChunkLoaded(chunkX, chunkZ)) {
+            runLoaded(world, chunkX, chunkZ, epoch, job, onLoaded);
+            return ChunkLoad.READY;
+        }
+        world.getChunkAtAsync(chunkX, chunkZ, false).whenComplete((chunk, error) ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!stillCurrent(epoch, job)) {
+                        return;
+                    }
+                    if (error != null || chunk == null) {
+                        onMissing.run();
+                        return;
+                    }
+                    runLoaded(world, chunkX, chunkZ, epoch, job, onLoaded);
+                }));
+        return ChunkLoad.PENDING;
+    }
+
+    private void runLoaded(World world, int chunkX, int chunkZ, long epoch, AvatarJob job, Runnable onLoaded) {
+        if (!stillCurrent(epoch, job)) {
             return;
         }
-        world.getChunkAtAsync(chunkX, chunkZ, false).thenAccept(chunk -> {
-            if (chunk == null) {
-                onMissing.run();
-                return;
-            }
-            world.addPluginChunkTicket(chunkX, chunkZ, plugin);
+        tickets.pinChunk(world, chunkX, chunkZ);
+        ticketsHeld = true;
+        try {
             onLoaded.run();
-        });
+        } finally {
+            tickets.unpinChunk(world, chunkX, chunkZ);
+        }
+    }
+
+    private boolean stillCurrent(long epoch, AvatarJob job) {
+        if (epoch != motionEpoch) {
+            return false;
+        }
+        return job == null || !job.status().terminal();
+    }
+
+    private enum ChunkLoad {
+        READY,
+        PENDING,
+        MISSING
     }
 
     private void holdTickets(Location location) {
@@ -930,11 +1042,11 @@ public final class AvatarService {
 
     private void persistSoon() {
         lastPersistMs = System.currentTimeMillis();
-        persist(npc() != null && npc().isSpawned());
+        persist(npc() != null && npc().isSpawned(), false);
     }
 
-    private void persist(boolean spawned) {
-        if (!settings.persist() || store == null || !plugin.storageReady()) {
+    private void persist(boolean spawned, boolean sync) {
+        if (!settings.persist() || store == null || (!sync && !plugin.storageReady())) {
             return;
         }
         NPC npc = npc();
@@ -957,7 +1069,7 @@ public final class AvatarService {
         if (location == null || location.getWorld() == null) {
             if (!spawned) {
                 AvatarState state = new AvatarState(id, numeric, name, "", 0, 0, 0, 0, 0, flying, false, System.currentTimeMillis());
-                plugin.storageRunLogged("save avatar state", () -> store.save(state));
+                saveState(state, sync);
             }
             return;
         }
@@ -975,6 +1087,18 @@ public final class AvatarService {
                 spawned,
                 System.currentTimeMillis()
         );
+        saveState(state, sync);
+    }
+
+    private void saveState(AvatarState state, boolean sync) {
+        if (sync) {
+            try {
+                store.save(state);
+            } catch (RuntimeException ex) {
+                plugin.getLogger().severe("Failed to save avatar state: " + ex.getMessage());
+            }
+            return;
+        }
         plugin.storageRunLogged("save avatar state", () -> store.save(state));
     }
 }

@@ -32,8 +32,15 @@ public final class WorldGuardGuard {
     }
 
     public boolean allowed(Location location) {
-        if (!present || regionQuery == null || testState == null || entryFlag == null || location == null) {
+        if (location == null || !present) {
             return true;
+        }
+        if (regionQuery == null || testState == null || entryFlag == null) {
+            if (!warned) {
+                warned = true;
+                logger.warning("WorldGuard is installed but region checks are unavailable; refusing avatar movement.");
+            }
+            return false;
         }
         try {
             Object adapted = adapt(location);
@@ -44,9 +51,9 @@ public final class WorldGuardGuard {
         } catch (ReflectiveOperationException ex) {
             if (!warned) {
                 warned = true;
-                logger.warning("WorldGuard entry check failed: " + ex.getMessage());
+                logger.warning("WorldGuard entry check failed; refusing the move: " + ex.getMessage());
             }
-            return true;
+            return false;
         }
     }
 

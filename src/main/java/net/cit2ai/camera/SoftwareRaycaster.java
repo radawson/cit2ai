@@ -52,7 +52,17 @@ public final class SoftwareRaycaster {
 
         VoxelView.Sample start = world.sample(x, y, z);
         if (!start.air()) {
-            return shade(start, ox, oy, oz, 0, 0, 1, 0, dir);
+            if (start.occludes()) {
+                return shade(start, ox, oy, oz, 0, 0, 1, 0, dir);
+            }
+            int startColor = shade(start, ox, oy, oz, 0, 0, 1, 0, dir);
+            int startAlpha = BlockAppearance.alpha(start.material());
+            if (startAlpha >= 250) {
+                return blend(accum, remaining, startColor, 1.0, dir, 0);
+            }
+            double startOpacity = startAlpha / 255.0;
+            accum = blendRgb(accum, remaining, startColor, startOpacity);
+            remaining *= (1.0 - startOpacity);
         }
 
         while (travelled <= maxDistance) {
@@ -179,9 +189,6 @@ public final class SoftwareRaycaster {
     }
 
     private static int blendRgb(int accum, double remaining, int color, double opacity) {
-        if (remaining >= 0.999 && accum == 0) {
-            return color;
-        }
         double weight = remaining * opacity;
         int ar = (accum >> 16) & 0xFF;
         int ag = (accum >> 8) & 0xFF;

@@ -17,8 +17,6 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
-import org.bukkit.event.player.PlayerPortalEvent;
-import org.bukkit.event.player.PlayerTeleportEvent;
 
 public final class AvatarListener implements Listener {
     private final Cit2AiPlugin plugin;
@@ -33,6 +31,9 @@ public final class AvatarListener implements Listener {
             return;
         }
         Player player = event.getPlayer();
+        if (!player.hasPermission("cit2ai.avatar.ask")) {
+            return;
+        }
         String message = ConversationService.plain(event.originalMessage()).trim();
         Bukkit.getScheduler().runTask(plugin, () -> plugin.avatar().onAddressedChat(player, message));
     }
@@ -41,21 +42,6 @@ public final class AvatarListener implements Listener {
     public void onWorldChange(PlayerChangedWorldEvent event) {
         if (plugin.avatar() != null) {
             plugin.avatar().onCompanionWorldChange(event.getPlayer());
-        }
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onPortal(PlayerPortalEvent event) {
-        if (plugin.avatar() != null) {
-            Bukkit.getScheduler().runTaskLater(plugin, () -> plugin.avatar().onCompanionWorldChange(event.getPlayer()), 10L);
-        }
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onTeleport(PlayerTeleportEvent event) {
-        if (plugin.avatar() != null && event.getTo() != null
-                && event.getFrom().getWorld() != event.getTo().getWorld()) {
-            Bukkit.getScheduler().runTask(plugin, () -> plugin.avatar().onCompanionWorldChange(event.getPlayer()));
         }
     }
 

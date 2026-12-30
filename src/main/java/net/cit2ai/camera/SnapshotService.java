@@ -75,17 +75,26 @@ public final class SnapshotService {
                         return;
                     }
                     Map<Long, ChunkSnapshot> snapshots = new ConcurrentHashMap<>();
-                    for (CompletableFuture<Chunk> load : loads) {
-                        Chunk chunk = load.getNow(null);
-                        if (chunk == null) {
-                            continue;
+                    List<Chunk> held = new ArrayList<>();
+                    try {
+                        for (CompletableFuture<Chunk> load : loads) {
+                            Chunk chunk = load.getNow(null);
+                            if (chunk == null) {
+                                continue;
+                            }
+                            if (world.addPluginChunkTicket(chunk.getX(), chunk.getZ(), plugin)) {
+                                held.add(chunk);
+                            }
+                            snapshots.put(SnapshotVoxelWorld.chunkKey(chunk.getX(), chunk.getZ()),
+                                    chunk.getChunkSnapshot(false, false, false, true));
                         }
-                        world.addPluginChunkTicket(chunk.getX(), chunk.getZ(), plugin);
-                        snapshots.put(SnapshotVoxelWorld.chunkKey(chunk.getX(), chunk.getZ()),
-                                chunk.getChunkSnapshot(false, false, false, true));
+                        SnapshotVoxelWorld view = new SnapshotVoxelWorld(snapshots, world.getMinHeight(), world.getMaxHeight());
+                        renderer.execute(() -> renderAndWrite(pose, view, result));
+                    } finally {
+                        for (Chunk chunk : held) {
+                            world.removePluginChunkTicket(chunk.getX(), chunk.getZ(), plugin);
+                        }
                     }
-                    SnapshotVoxelWorld view = new SnapshotVoxelWorld(snapshots, world.getMinHeight(), world.getMaxHeight());
-                    renderer.execute(() -> renderAndWrite(pose, view, result));
                 }));
         return result;
     }

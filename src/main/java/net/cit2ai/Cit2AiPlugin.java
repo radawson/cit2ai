@@ -176,8 +176,6 @@ public final class Cit2AiPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         shuttingDown.set(true);
-        storageReady.set(false);
-        memoryService.detach();
         if (conversations != null && sessions != null) {
             sessions.activeSessions().forEach(session -> conversations.endSession(session.playerId(), false));
         }
@@ -187,6 +185,8 @@ public final class Cit2AiPlugin extends JavaPlugin {
         if (avatar != null) {
             avatar.shutdown();
         }
+        storageReady.set(false);
+        memoryService.detach();
         if (brain != null) {
             brain.close();
         }

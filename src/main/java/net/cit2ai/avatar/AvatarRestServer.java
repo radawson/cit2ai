@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
@@ -29,6 +30,7 @@ public final class AvatarRestServer {
 
     private final Cit2AiPlugin plugin;
     private HttpServer server;
+    private ExecutorService executor;
 
     public AvatarRestServer(Cit2AiPlugin plugin) {
         this.plugin = plugin;
@@ -50,11 +52,12 @@ public final class AvatarRestServer {
         try {
             server = HttpServer.create(new InetSocketAddress(settings.restBind(), settings.restPort()), 0);
             server.createContext("/v1/avatar", this::handle);
-            server.setExecutor(Executors.newCachedThreadPool(runnable -> {
+            executor = Executors.newCachedThreadPool(runnable -> {
                 Thread thread = new Thread(runnable, "cit2ai-avatar-rest");
                 thread.setDaemon(true);
                 return thread;
-            }));
+            });
+            server.setExecutor(executor);
             server.start();
             plugin.getLogger().info("Avatar REST API listening on " + settings.restBind() + ":" + settings.restPort());
         } catch (IOException ex) {
@@ -67,6 +70,10 @@ public final class AvatarRestServer {
         if (server != null) {
             server.stop(0);
             server = null;
+        }
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
         }
     }
 
@@ -109,6 +116,10 @@ public final class AvatarRestServer {
             }
             JsonObject body = readBody(exchange);
             String result = dispatch(path, body);
+            if (result == null) {
+                write(exchange, 404, Map.of("error", "unknown endpoint"));
+                return;
+            }
             write(exchange, 200, Map.of("result", result));
         } catch (Exception ex) {
             write(exchange, 500, Map.of("error", ex.getMessage() == null ? "error" : ex.getMessage()));
@@ -134,8 +145,8 @@ public final class AvatarRestServer {
             case "/v1/avatar/say" -> sync(() -> plugin.avatar().say(string(body, "message")));
             case "/v1/avatar/tell" -> sync(() -> plugin.avatar().tell(string(body, "player"), string(body, "message")));
             case "/v1/avatar/stop" -> sync(() -> plugin.avatar().stop("rest"));
-            case "/v1/avatar/snap" -> plugin.avatar().snap(snapTarget(body)).get(60, TimeUnit.SECONDS);
-            default -> "unknown endpoint";
+            case "/v1/avatar/snap" -> sync(() -> plugin.avatar().snap(snapTarget(body))).get(60, TimeUnit.SECONDS);
+            default -> null;
         };
     }
 

@@ -12,6 +12,7 @@ import java.util.Set;
 public final class AvatarChunkTickets {
     private final Plugin plugin;
     private final Set<Ticket> held = new HashSet<>();
+    private final Set<Ticket> pinned = new HashSet<>();
 
     public AvatarChunkTickets(Plugin plugin) {
         this.plugin = plugin;
@@ -33,7 +34,7 @@ public final class AvatarChunkTickets {
         Iterator<Ticket> iterator = held.iterator();
         while (iterator.hasNext()) {
             Ticket ticket = iterator.next();
-            if (!wanted.contains(ticket)) {
+            if (!wanted.contains(ticket) && !pinned.contains(ticket)) {
                 World ticketWorld = Bukkit.getWorld(ticket.world());
                 if (ticketWorld != null) {
                     ticketWorld.removePluginChunkTicket(ticket.x(), ticket.z(), plugin);
@@ -48,6 +49,24 @@ public final class AvatarChunkTickets {
         }
     }
 
+    public void pinChunk(World world, int chunkX, int chunkZ) {
+        if (world == null) {
+            return;
+        }
+        Ticket ticket = new Ticket(world.getName(), chunkX, chunkZ);
+        pinned.add(ticket);
+        if (held.add(ticket)) {
+            world.addPluginChunkTicket(chunkX, chunkZ, plugin);
+        }
+    }
+
+    public void unpinChunk(World world, int chunkX, int chunkZ) {
+        if (world == null) {
+            return;
+        }
+        pinned.remove(new Ticket(world.getName(), chunkX, chunkZ));
+    }
+
     public void releaseAll() {
         for (Ticket ticket : held) {
             World world = Bukkit.getWorld(ticket.world());
@@ -56,6 +75,7 @@ public final class AvatarChunkTickets {
             }
         }
         held.clear();
+        pinned.clear();
         plugin.getServer().getWorlds().forEach(world -> world.removePluginChunkTickets(plugin));
     }
 
