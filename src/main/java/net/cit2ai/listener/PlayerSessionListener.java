@@ -3,6 +3,7 @@ package net.cit2ai.listener;
 import net.cit2ai.Cit2AiPlugin;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 public final class PlayerSessionListener implements Listener {
@@ -10,6 +11,11 @@ public final class PlayerSessionListener implements Listener {
 
     public PlayerSessionListener(Cit2AiPlugin plugin) {
         this.plugin = plugin;
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        plugin.deliverPendingPersonalityAlerts(event.getPlayer());
     }
 
     @EventHandler

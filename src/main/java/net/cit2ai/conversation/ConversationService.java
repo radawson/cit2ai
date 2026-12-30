@@ -11,6 +11,10 @@ import net.cit2ai.api.MemoryRecord;
 import net.cit2ai.api.ValidatedAction;
 import net.cit2ai.citizens.Cit2AiTrait;
 import net.cit2ai.personality.NpcProfile;
+import net.cit2ai.safety.PromptGuard;
+import net.cit2ai.safety.PromptGuardSettings;
+import net.cit2ai.safety.ScanMode;
+import net.cit2ai.safety.ScanResult;
 import net.citizensnpcs.api.CitizensAPI;
 import net.citizensnpcs.api.npc.NPC;
 import net.kyori.adventure.text.Component;
@@ -127,6 +131,20 @@ public final class ConversationService {
         plugin.warmupIfConfigured();
 
         NpcProfile profile = plugin.profileFor(npc);
+        if (plugin.personalities().isBlocked(profile.personalityName())
+                && plugin.promptGuardSettings().blockedPersonaMode() == PromptGuardSettings.BlockedPersonaMode.SILENT) {
+            session.setGenerating(false);
+            return;
+        }
+
+        PromptGuard guard = plugin.promptGuard();
+        ScanResult playerScan = guard.scan(message, ScanMode.PLAYER, "player-chat");
+        String safeMessage = playerScan.text();
+        if (safeMessage.isBlank()) {
+            session.setGenerating(false);
+            return;
+        }
+
         UUID npcId = npc.getUniqueId();
         UUID playerId = player.getUniqueId();
         String playerName = player.getName();
@@ -135,7 +153,7 @@ public final class ConversationService {
         activeRequestIds.put(playerId, requestId);
         startDelayWatch(player, npc, profile, playerName, requestId);
 
-        plugin.brain().embed(message).thenCompose(embedding -> plugin.storageCall(() -> {
+        plugin.brain().embed(safeMessage).thenCompose(embedding -> plugin.storageCall(() -> {
             List<MemoryRecord> memories = plugin.memory().retrieveRelevant(
                     npcId,
                     playerId,
@@ -147,13 +165,13 @@ public final class ConversationService {
             String relationship = plugin.memory().relationshipNote(npcId, playerId)
                     .or(() -> plugin.memory().summary(npcId, playerId))
                     .orElse("");
-            plugin.memory().appendTurn(npcId, playerId, "user", message);
+            plugin.memory().appendTurn(npcId, playerId, "user", safeMessage);
             return new BrainRequest(
                     npcId,
                     playerId,
                     playerName,
                     npcName,
-                    message,
+                    safeMessage,
                     profile.composedSystemPrompt(),
                     history,
                     memories,
@@ -188,7 +206,7 @@ public final class ConversationService {
                         brainResponse.say()
                 );
                 ValidatedAction validated = ActionValidator.validate(parsed, plugin.profileFor(current));
-                deliver(online, current, validated.say());
+                deliver(online, current, plugin.promptGuard().filterOutput(validated.say()));
                 plugin.storageRunLogged(
                         "save assistant turn for " + npcId,
                         () -> plugin.memory().appendTurn(npcId, playerId, "assistant", validated.say())
@@ -351,6 +369,7 @@ public final class ConversationService {
         if (picked.isBlank()) {
             return;
         }
+        picked = plugin.promptGuard().sanitizePlayerFacing(picked, "delay-message");
         lastLines.put(playerId, picked);
         deliverStatus(online, current, picked, playerName);
     }
@@ -362,6 +381,7 @@ public final class ConversationService {
                     ? "{name} pauses, then cannot find the words. Try again in a moment."
                     : plugin.settings().delayFeedback().serverMessages().fallback().getFirst();
         }
+        picked = plugin.promptGuard().sanitizePlayerFacing(picked, "delay-fallback");
         lastFallback.put(player.getUniqueId(), picked);
         deliverStatus(player, npc, picked, playerName);
     }
