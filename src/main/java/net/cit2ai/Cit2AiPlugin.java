@@ -17,6 +17,8 @@ import net.cit2ai.command.TalkCommand;
 import net.cit2ai.config.PluginSettings;
 import net.cit2ai.conversation.ConversationRegistry;
 import net.cit2ai.conversation.ConversationService;
+import net.cit2ai.conversation.DelayMessageResolver;
+import net.cit2ai.conversation.DelayMessageSet;
 import net.cit2ai.listener.AvatarListener;
 import net.cit2ai.listener.ConversationChatListener;
 import net.cit2ai.listener.PlayerSessionListener;
@@ -126,6 +128,10 @@ public final class Cit2AiPlugin extends JavaPlugin {
         Bukkit.getScheduler().runTaskTimer(this, () -> avatar.tick(), 5L, 5L);
         avatarRest.start(avatarSettings);
         Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> brain.refreshReachable(), 20L, 20L * 30);
+        Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> brain.modelLoad().refreshIfStale(), 40L, 40L);
+        if (settings.delayFeedback().warmupOnEnable()) {
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> brain.warmupChatModel());
+        }
 
         storage.execute(() -> startStorage(data));
 
@@ -314,7 +320,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
             personalityName = trait.personality();
         }
         Personality personality = personalities.find(personalityName).orElse(null);
-        return NpcProfile.resolve(
+        NpcProfile profile = NpcProfile.resolve(
                 npc.getUniqueId(),
                 npc.getName(),
                 binding,
@@ -322,6 +328,19 @@ public final class Cit2AiPlugin extends JavaPlugin {
                 settings.defaultAllowedActions(),
                 settings.defaultEmotes()
         );
+        DelayMessageSet resolved = DelayMessageResolver.resolve(
+                binding == null ? DelayMessageSet.empty() : binding.delayMessages(),
+                personality == null ? DelayMessageSet.empty() : personality.delayMessages(),
+                settings.delayFeedback().personalityMessages(profile.personalityName()),
+                settings.delayFeedback().serverMessages()
+        );
+        return profile.withDelayMessages(resolved);
+    }
+
+    public void warmupIfConfigured() {
+        if (settings.delayFeedback().warmupOnApproach() && brain != null) {
+            brain.warmupChatModel();
+        }
     }
 
     private void syncTraitsFromBindings() {

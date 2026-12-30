@@ -11,6 +11,13 @@ ollama:
   max-context-tokens: 4096
   max-prompt-chars: 12000
   keep-alive: "10m"
+  # How long a /api/ps loaded-model check stays cached.
+  model-status-cache-ms: 2000
+  # Preload the chat model with an empty prompt so the first reply is not a cold load.
+  warmup-on-enable: true
+  # Also preload when a player approaches or right-clicks a cit2ai NPC.
+  warmup-on-approach: true
+  warmup-timeout-ms: 120000
 
 queue:
   max-active-generations: 1
@@ -27,6 +34,12 @@ conversation:
   cancel-vanilla-chat: true
   look-at-player: true
   pause-navigation: true
+  # Wait this long before showing a considering line. 0 shows it immediately.
+  delay-indicator-ms: 1500
+  # Show the considering line at once when the model is cold or the request is queued.
+  delay-indicator-immediate-when-slow: true
+  delay-followup-enabled: true
+  delay-followup-ms: 15000
 
 follow:
   duration-seconds: 8
@@ -93,6 +106,27 @@ messages:
   no-npc: "<gray>No cit2ai NPC is nearby. Right-click one, or stand closer.</gray>"
   cooldown: "<gray>Wait a moment before speaking again.</gray>"
   thinking: "<dark_gray>{npc} is considering a reply...</dark_gray>"
+
+# Delay lines use MiniMessage colors and {name}/{npc}/{player} placeholders.
+# Resolution: NPC override (/cit2ai delaymsg), then personality file or
+# delay-messages.personalities.<name>, then these server-wide lists.
+# One line is picked at random from the winning list.
+delay-messages:
+  considering:
+    - "<dark_gray>{name} is considering...</dark_gray>"
+  thinking:
+    - "<dark_gray>{name} is still thinking...</dark_gray>"
+  fallback:
+    - "<gray>{name} pauses, then cannot find the words. Try again in a moment.</gray>"
+  personalities:
+    pirate:
+      considering:
+        - "<gray>{name} squints at the horizon...</gray>"
+        - "<gray>{name} scratches at an old chart...</gray>"
+      thinking:
+        - "<gray>{name} is still turning that over...</gray>"
+      fallback:
+        - "<gray>{name} lost the thread of the tale. Try again in a moment.</gray>"
 
 # Assistant avatar used by an external helper over console or the localhost REST API.
 # Town NPC chat cannot control the avatar.

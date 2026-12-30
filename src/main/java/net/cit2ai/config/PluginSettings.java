@@ -53,6 +53,7 @@ public final class PluginSettings {
     private final String cooldown;
     private final String thinking;
     private final DatabaseSettings database;
+    private final DelayFeedbackSettings delayFeedback;
 
     public PluginSettings(
             String ollamaBaseUrl,
@@ -94,7 +95,8 @@ public final class PluginSettings {
             String noNpc,
             String cooldown,
             String thinking,
-            DatabaseSettings database
+            DatabaseSettings database,
+            DelayFeedbackSettings delayFeedback
     ) {
         this.ollamaBaseUrl = ollamaBaseUrl;
         this.chatModel = chatModel;
@@ -136,6 +138,7 @@ public final class PluginSettings {
         this.cooldown = cooldown;
         this.thinking = thinking;
         this.database = database == null ? DatabaseSettings.sqlite("memory.db", "cit2ai_") : database;
+        this.delayFeedback = delayFeedback == null ? DelayFeedbackSettings.defaults() : delayFeedback;
     }
 
     public static PluginSettings from(FileConfiguration config) {
@@ -183,7 +186,8 @@ public final class PluginSettings {
                 config.getString("messages.no-npc", "<gray>No cit2ai NPC is nearby. Right-click one, or stand closer.</gray>"),
                 config.getString("messages.cooldown", "<gray>Wait a moment before speaking again.</gray>"),
                 config.getString("messages.thinking", "<dark_gray>{npc} is considering a reply...</dark_gray>"),
-                DatabaseSettings.from(config)
+                DatabaseSettings.from(config),
+                DelayFeedbackSettings.from(config)
         );
     }
 
@@ -271,6 +275,8 @@ public final class PluginSettings {
     public String thinking() { return thinking; }
     public DatabaseSettings database() { return database; }
     public String databaseFile() { return database.sqliteFile(); }
+    public DelayFeedbackSettings delayFeedback() { return delayFeedback; }
+    public int warmupTimeoutMs() { return delayFeedback.warmupTimeoutMs(); }
 
     private static final class NpcProfileName {
         private static String normalize(String name) {

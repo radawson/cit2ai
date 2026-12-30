@@ -1,6 +1,7 @@
 package net.cit2ai.personality;
 
 import net.cit2ai.api.ActionType;
+import net.cit2ai.conversation.DelayMessageSet;
 
 import java.util.Collections;
 import java.util.EnumSet;
@@ -21,6 +22,7 @@ public final class NpcProfile {
     private final Set<ActionType> allowedActions;
     private final Map<String, Waypoint> waypoints;
     private final Map<String, EmoteDefinition> emotes;
+    private final DelayMessageSet delayMessages;
 
     public NpcProfile(
             UUID npcId,
@@ -31,6 +33,19 @@ public final class NpcProfile {
             Map<String, Waypoint> waypoints,
             Map<String, EmoteDefinition> emotes
     ) {
+        this(npcId, displayName, personalityName, personalityText, allowedActions, waypoints, emotes, DelayMessageSet.empty());
+    }
+
+    public NpcProfile(
+            UUID npcId,
+            String displayName,
+            String personalityName,
+            String personalityText,
+            Set<ActionType> allowedActions,
+            Map<String, Waypoint> waypoints,
+            Map<String, EmoteDefinition> emotes,
+            DelayMessageSet delayMessages
+    ) {
         this.npcId = npcId;
         this.displayName = displayName;
         this.personalityName = personalityName;
@@ -40,6 +55,7 @@ public final class NpcProfile {
                 : EnumSet.copyOf(allowedActions);
         this.waypoints = new LinkedHashMap<>(waypoints == null ? Map.of() : waypoints);
         this.emotes = new LinkedHashMap<>(emotes == null ? Map.of() : emotes);
+        this.delayMessages = delayMessages == null ? DelayMessageSet.empty() : delayMessages;
     }
 
     public static NpcProfile resolve(
@@ -74,7 +90,20 @@ public final class NpcProfile {
             personalityName = personality.name();
             text = personality.text();
         }
-        return new NpcProfile(npcId, display, personalityName, text, actions, waypoints, emotes);
+        return new NpcProfile(npcId, display, personalityName, text, actions, waypoints, emotes, DelayMessageSet.empty());
+    }
+
+    public NpcProfile withDelayMessages(DelayMessageSet delayMessages) {
+        return new NpcProfile(
+                npcId,
+                displayName,
+                personalityName,
+                personalityText,
+                allowedActions,
+                waypoints,
+                emotes,
+                delayMessages
+        );
     }
 
     public UUID npcId() { return npcId; }
@@ -84,6 +113,7 @@ public final class NpcProfile {
     public Set<ActionType> allowedActions() { return Collections.unmodifiableSet(allowedActions); }
     public Map<String, Waypoint> waypoints() { return Collections.unmodifiableMap(waypoints); }
     public Map<String, EmoteDefinition> emotes() { return Collections.unmodifiableMap(emotes); }
+    public DelayMessageSet delayMessages() { return delayMessages; }
 
     public boolean allows(ActionType action) {
         return allowedActions.contains(action);

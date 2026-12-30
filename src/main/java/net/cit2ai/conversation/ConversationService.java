@@ -20,12 +20,21 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class ConversationService {
     private final Cit2AiPlugin plugin;
     private final MiniMessage miniMessage = MiniMessage.miniMessage();
+    private final Map<UUID, ReplyDelayWatch> delayWatches = new ConcurrentHashMap<>();
+    private final Map<UUID, String> lastConsidering = new ConcurrentHashMap<>();
+    private final Map<UUID, String> lastThinking = new ConcurrentHashMap<>();
+    private final Map<UUID, String> lastFallback = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> activeRequestIds = new ConcurrentHashMap<>();
+    private final AtomicLong requestIds = new AtomicLong();
 
     public ConversationService(Cit2AiPlugin plugin) {
         this.plugin = plugin;
@@ -42,6 +51,7 @@ public final class ConversationService {
             player.sendMessage("The NPCs are still getting ready. Try again in a moment.");
             return;
         }
+        plugin.warmupIfConfigured();
         startSession(player, npc, true);
     }
 
@@ -52,6 +62,9 @@ public final class ConversationService {
             return false;
         }
         plugin.motion().beginConversation(npc, player);
+        if (result == ConversationRegistry.StartResult.SWITCHED) {
+            cancelDelayWatch(player.getUniqueId());
+        }
         if (result == ConversationRegistry.StartResult.STARTED || result == ConversationRegistry.StartResult.SWITCHED) {
             player.sendMessage(render(plugin.settings().sessionStarted(), displayName(npc)));
             if (greet) {
@@ -73,6 +86,7 @@ public final class ConversationService {
             player.sendMessage(miniMessage.deserialize(plugin.settings().noNpc()));
             return;
         }
+        plugin.warmupIfConfigured();
         if (!startSession(player, npc, message == null || message.isBlank())) {
             return;
         }
@@ -102,16 +116,24 @@ public final class ConversationService {
             session.setGenerating(false);
             return;
         }
+        if (session.generating()) {
+            player.sendMessage(miniMessage.deserialize(plugin.settings().cooldown()));
+            return;
+        }
         plugin.sessions().touch(player.getUniqueId());
         plugin.motion().keepFacing(npc, player);
         session.setGenerating(true);
-        player.sendMessage(render(plugin.settings().thinking(), displayName(npc)));
+        plugin.brain().modelLoad().refreshIfStale();
+        plugin.warmupIfConfigured();
 
         NpcProfile profile = plugin.profileFor(npc);
         UUID npcId = npc.getUniqueId();
         UUID playerId = player.getUniqueId();
         String playerName = player.getName();
         String npcName = displayName(npc);
+        long requestId = requestIds.incrementAndGet();
+        activeRequestIds.put(playerId, requestId);
+        startDelayWatch(player, npc, profile, playerName, requestId);
 
         plugin.brain().embed(message).thenCompose(embedding -> plugin.storageCall(() -> {
             List<MemoryRecord> memories = plugin.memory().retrieveRelevant(
@@ -142,10 +164,19 @@ public final class ConversationService {
                     ? BrainResponse.fallback("Give me a moment, I lost my train of thought.", "error")
                     : response;
             Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!isActiveRequest(playerId, npcId, requestId)) {
+                    return;
+                }
+                completeDelayWatch(playerId);
                 session.setGenerating(false);
                 Player online = Bukkit.getPlayer(playerId);
                 NPC current = CitizensAPI.getNPCRegistry().getByUniqueId(npcId);
                 if (online == null || current == null) {
+                    return;
+                }
+                if (brainResponse.fallback() && !"cooldown".equals(brainResponse.fallbackReason())) {
+                    deliverFallback(online, current, plugin.profileFor(current), playerName);
+                    plugin.sessions().touch(playerId);
                     return;
                 }
                 ActionRequest parsed = new ActionRequest(
@@ -190,9 +221,11 @@ public final class ConversationService {
             plugin.motion().keepFacing(npc, player);
         }
         plugin.motion().tickFollows();
+        warmupNearby();
     }
 
     public void endSession(UUID playerId, boolean notify) {
+        cancelDelayWatch(playerId);
         plugin.sessions().end(playerId).ifPresent(session -> {
             Player player = Bukkit.getPlayer(playerId);
             NPC npc = CitizensAPI.getNPCRegistry().getByUniqueId(session.npcId());
@@ -254,6 +287,150 @@ public final class ConversationService {
                             "save world fact for " + npcId,
                             () -> plugin.memory().saveWorldFact(npcId, fact, embedding)
                     ));
+        }
+    }
+
+    private void startDelayWatch(Player player, NPC npc, NpcProfile profile, String playerName, long requestId) {
+        UUID playerId = player.getUniqueId();
+        ReplyDelayWatch watch = delayWatches.computeIfAbsent(playerId, ignored -> new ReplyDelayWatch(bukkitScheduler()));
+        var delay = plugin.settings().delayFeedback();
+        boolean immediate = delay.immediateWhenLikelySlow() && plugin.brain().likelySlowReply();
+        UUID npcId = npc.getUniqueId();
+        watch.start(immediate, delay.indicatorDelayMs(), delay.followupDelayMs(), new ReplyDelayWatch.Listener() {
+            @Override
+            public void showConsidering() {
+                Bukkit.getScheduler().runTask(plugin, () -> showDelayLine(
+                        playerId,
+                        npcId,
+                        requestId,
+                        profile.delayMessages().considering(),
+                        lastConsidering,
+                        playerName
+                ));
+            }
+
+            @Override
+            public void showStillThinking() {
+                Bukkit.getScheduler().runTask(plugin, () -> showDelayLine(
+                        playerId,
+                        npcId,
+                        requestId,
+                        profile.delayMessages().thinking(),
+                        lastThinking,
+                        playerName
+                ));
+            }
+        });
+    }
+
+    private void showDelayLine(
+            UUID playerId,
+            UUID npcId,
+            long requestId,
+            List<String> lines,
+            Map<UUID, String> lastLines,
+            String playerName
+    ) {
+        if (!isActiveRequest(playerId, npcId, requestId)) {
+            return;
+        }
+        Optional<ConversationSession> maybeSession = plugin.sessions().session(playerId);
+        if (maybeSession.isEmpty() || !maybeSession.get().generating()) {
+            return;
+        }
+        ReplyDelayWatch watch = delayWatches.get(playerId);
+        if (watch == null || watch.done()) {
+            return;
+        }
+        Player online = Bukkit.getPlayer(playerId);
+        NPC current = CitizensAPI.getNPCRegistry().getByUniqueId(npcId);
+        if (online == null || current == null) {
+            return;
+        }
+        String picked = DelayMessageResolver.pick(lines, lastLines.get(playerId));
+        if (picked.isBlank()) {
+            return;
+        }
+        lastLines.put(playerId, picked);
+        deliverStatus(online, current, picked, playerName);
+    }
+
+    private void deliverFallback(Player player, NPC npc, NpcProfile profile, String playerName) {
+        String picked = DelayMessageResolver.pick(profile.delayMessages().fallback(), lastFallback.get(player.getUniqueId()));
+        if (picked.isBlank()) {
+            picked = plugin.settings().delayFeedback().serverMessages().fallback().isEmpty()
+                    ? "{name} pauses, then cannot find the words. Try again in a moment."
+                    : plugin.settings().delayFeedback().serverMessages().fallback().getFirst();
+        }
+        lastFallback.put(player.getUniqueId(), picked);
+        deliverStatus(player, npc, picked, playerName);
+    }
+
+    private boolean isActiveRequest(UUID playerId, UUID npcId, long requestId) {
+        Long active = activeRequestIds.get(playerId);
+        if (active == null || active != requestId) {
+            return false;
+        }
+        Optional<ConversationSession> session = plugin.sessions().session(playerId);
+        return session.isPresent() && session.get().npcId().equals(npcId);
+    }
+
+    private void completeDelayWatch(UUID playerId) {
+        ReplyDelayWatch watch = delayWatches.get(playerId);
+        if (watch != null) {
+            watch.complete();
+        }
+        activeRequestIds.remove(playerId);
+    }
+
+    private void cancelDelayWatch(UUID playerId) {
+        ReplyDelayWatch watch = delayWatches.remove(playerId);
+        if (watch != null) {
+            watch.cancel();
+        }
+        activeRequestIds.remove(playerId);
+        lastConsidering.remove(playerId);
+        lastThinking.remove(playerId);
+        lastFallback.remove(playerId);
+    }
+
+    private ReplyDelayWatch.Scheduler bukkitScheduler() {
+        return (delayMs, task) -> {
+            if (delayMs <= 0L) {
+                task.run();
+                return () -> {
+                };
+            }
+            long ticks = Math.max(1L, (delayMs + 49L) / 50L);
+            var scheduled = Bukkit.getScheduler().runTaskLater(plugin, task, ticks);
+            return scheduled::cancel;
+        };
+    }
+
+    private void warmupNearby() {
+        if (!plugin.settings().delayFeedback().warmupOnApproach()) {
+            return;
+        }
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (findNearby(player) != null) {
+                plugin.warmupIfConfigured();
+                return;
+            }
+        }
+    }
+
+    private void deliverStatus(Player player, NPC npc, String template, String playerName) {
+        Component line = miniMessage.deserialize(DelayMessageResolver.render(template, displayName(npc), playerName));
+        player.sendMessage(line);
+        if (plugin.settings().bystandersHear() && npc.getEntity() != null) {
+            for (Player other : npc.getEntity().getWorld().getPlayers()) {
+                if (other.getUniqueId().equals(player.getUniqueId())) {
+                    continue;
+                }
+                if (other.getLocation().distance(npc.getEntity().getLocation()) <= plugin.settings().maxDistance()) {
+                    other.sendMessage(line);
+                }
+            }
         }
     }
 

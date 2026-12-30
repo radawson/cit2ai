@@ -3,6 +3,7 @@ package net.cit2ai.storage;
 import net.cit2ai.api.ActionType;
 import net.cit2ai.api.MemoryRecord;
 import net.cit2ai.api.MemoryScope;
+import net.cit2ai.conversation.DelayMessageSet;
 import net.cit2ai.personality.EmoteDefinition;
 import net.cit2ai.personality.NpcBinding;
 import net.cit2ai.personality.NpcBindingStore;
@@ -42,7 +43,12 @@ class SqlStorageRoundTripTest {
                     "Borin",
                     EnumSet.of(ActionType.WALK_TO, ActionType.EMOTE),
                     Map.of("forge", new Waypoint("forge", "world", 12.5, 64.0, -8.5)),
-                    Map.of("wave", new EmoteDefinition("wave", true, "entity.villager.yes", "HEART"))
+                    Map.of("wave", new EmoteDefinition("wave", true, "entity.villager.yes", "HEART")),
+                    new DelayMessageSet(
+                            List.of("<gray>{name} squints at the horizon...</gray>"),
+                            List.of("{name} is still thinking..."),
+                            List.of("{name} lost the thread.")
+                    )
             );
             bindings.save(binding);
             bindings.reload();
@@ -54,6 +60,9 @@ class SqlStorageRoundTripTest {
             assertEquals("world", loaded.waypoints().get("forge").world());
             assertEquals(12.5, loaded.waypoints().get("forge").x());
             assertTrue(loaded.emotes().get("wave").swing());
+            assertEquals("<gray>{name} squints at the horizon...</gray>", loaded.delayMessages().considering().getFirst());
+            assertEquals("{name} is still thinking...", loaded.delayMessages().thinking().getFirst());
+            assertEquals("{name} lost the thread.", loaded.delayMessages().fallback().getFirst());
 
             try (SqlMemoryStore memory = new SqlMemoryStore(pool)) {
                 assertEquals("wal", memory.journalMode().toLowerCase());

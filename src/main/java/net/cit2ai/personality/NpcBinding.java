@@ -1,6 +1,7 @@
 package net.cit2ai.personality;
 
 import net.cit2ai.api.ActionType;
+import net.cit2ai.conversation.DelayMessageSet;
 
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -18,6 +19,7 @@ public final class NpcBinding {
     private final Set<ActionType> allowedActions;
     private final Map<String, Waypoint> waypoints;
     private final Map<String, EmoteDefinition> emotes;
+    private DelayMessageSet delayMessages;
 
     public NpcBinding(
             UUID npcId,
@@ -27,6 +29,18 @@ public final class NpcBinding {
             Map<String, Waypoint> waypoints,
             Map<String, EmoteDefinition> emotes
     ) {
+        this(npcId, personality, displayName, allowedActions, waypoints, emotes, DelayMessageSet.empty());
+    }
+
+    public NpcBinding(
+            UUID npcId,
+            String personality,
+            String displayName,
+            Set<ActionType> allowedActions,
+            Map<String, Waypoint> waypoints,
+            Map<String, EmoteDefinition> emotes,
+            DelayMessageSet delayMessages
+    ) {
         this.npcId = npcId;
         this.personality = personality == null ? "" : PersonalityLibrary.normalizeName(personality);
         this.displayName = displayName == null ? "" : displayName;
@@ -35,6 +49,7 @@ public final class NpcBinding {
                 : EnumSet.copyOf(allowedActions);
         this.waypoints = new LinkedHashMap<>(waypoints == null ? Map.of() : waypoints);
         this.emotes = new LinkedHashMap<>(emotes == null ? Map.of() : emotes);
+        this.delayMessages = delayMessages == null ? DelayMessageSet.empty() : delayMessages;
     }
 
     public static NpcBinding create(UUID npcId, String personality, String displayName) {
@@ -47,6 +62,7 @@ public final class NpcBinding {
     public Set<ActionType> allowedActions() { return allowedActions; }
     public Map<String, Waypoint> waypoints() { return waypoints; }
     public Map<String, EmoteDefinition> emotes() { return emotes; }
+    public DelayMessageSet delayMessages() { return delayMessages; }
 
     public void setPersonality(String personality) {
         this.personality = personality == null ? "" : PersonalityLibrary.normalizeName(personality);
@@ -54,5 +70,9 @@ public final class NpcBinding {
 
     public void setDisplayName(String displayName) {
         this.displayName = displayName == null ? "" : displayName;
+    }
+
+    public void setDelayMessages(DelayMessageSet delayMessages) {
+        this.delayMessages = delayMessages == null ? DelayMessageSet.empty() : delayMessages;
     }
 }

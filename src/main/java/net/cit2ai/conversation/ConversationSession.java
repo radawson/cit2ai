@@ -10,6 +10,7 @@ public final class ConversationSession {
     private final Instant startedAt;
     private Instant lastActivityAt;
     private boolean generating;
+    private int requestSeq;
 
     public ConversationSession(UUID playerId, UUID npcId, Instant startedAt) {
         this.playerId = playerId;
@@ -23,6 +24,11 @@ public final class ConversationSession {
     public Instant startedAt() { return startedAt; }
     public Instant lastActivityAt() { return lastActivityAt; }
     public boolean generating() { return generating; }
+    public int requestSeq() { return requestSeq; }
+
+    public int nextRequest() {
+        return ++requestSeq;
+    }
 
     public void touch(Instant now) {
         this.lastActivityAt = now;

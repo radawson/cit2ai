@@ -15,6 +15,7 @@ public final class TableNames {
     public String npcBindings() { return prefix + "npc_bindings"; }
     public String npcWaypoints() { return prefix + "npc_waypoints"; }
     public String npcEmotes() { return prefix + "npc_emotes"; }
+    public String npcDelayMessages() { return prefix + "npc_delay_messages"; }
     public String conversationTurns() { return prefix + "conversation_turns"; }
     public String playerMemories() { return prefix + "player_memories"; }
     public String worldFacts() { return prefix + "world_facts"; }

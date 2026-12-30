@@ -45,4 +45,45 @@ class PersonalityLibraryTest {
         library.reload();
         assertEquals("Second draft.", library.find("guard").orElseThrow().text());
     }
+
+    @Test
+    void frontMatterDelayMessagesAreStrippedFromPersonalityText() throws Exception {
+        Files.writeString(tempDir.resolve("pirate.md"), """
+                ---
+                delay-messages:
+                  considering:
+                    - "<gray>{name} squints at the horizon...</gray>"
+                  thinking:
+                    - "{name} is still turning that over..."
+                  fallback:
+                    - "{name} lost the thread of the tale."
+                ---
+                You are a pirate captain.
+                """, StandardCharsets.UTF_8);
+        PersonalityLibrary library = new PersonalityLibrary(tempDir);
+        library.reload();
+
+        Personality pirate = library.find("pirate").orElseThrow();
+        assertEquals("You are a pirate captain.", pirate.text());
+        assertEquals("<gray>{name} squints at the horizon...</gray>", pirate.delayMessages().considering().getFirst());
+        assertEquals("{name} is still turning that over...", pirate.delayMessages().thinking().getFirst());
+        assertEquals("{name} lost the thread of the tale.", pirate.delayMessages().fallback().getFirst());
+        assertFalse(pirate.text().contains("delay-messages"));
+    }
+
+    @Test
+    void emptyFrontMatterDoesNotAbortReload() throws Exception {
+        Files.writeString(tempDir.resolve("empty.md"), """
+                ---
+                ---
+                You are a quiet guard.
+                """, StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("smith.txt"), "You are a smith.", StandardCharsets.UTF_8);
+        PersonalityLibrary library = new PersonalityLibrary(tempDir);
+        library.reload();
+
+        assertEquals("You are a quiet guard.", library.find("empty").orElseThrow().text());
+        assertTrue(library.find("empty").orElseThrow().delayMessages().isEmpty());
+        assertEquals("You are a smith.", library.find("smith").orElseThrow().text());
+    }
 }

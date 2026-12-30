@@ -13,6 +13,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
+import net.cit2ai.conversation.DelayMessageSet;
+
 /**
  * Loads reusable personality text from plugins/cit2ai/personalities.
  * File names without the .txt or .md extension are the personality ids.
@@ -44,7 +46,13 @@ public final class PersonalityLibrary {
                         continue;
                     }
                     String text = Files.readString(path, StandardCharsets.UTF_8);
-                    loaded.put(name.get(), new Personality(name.get(), fileName, text));
+                    PersonalityFrontMatter.Parsed parsed;
+                    try {
+                        parsed = PersonalityFrontMatter.parse(text);
+                    } catch (RuntimeException ex) {
+                        parsed = new PersonalityFrontMatter.Parsed(text, DelayMessageSet.empty());
+                    }
+                    loaded.put(name.get(), new Personality(name.get(), fileName, parsed.body(), parsed.delayMessages()));
                 }
             }
             this.personalities = Collections.unmodifiableMap(loaded);

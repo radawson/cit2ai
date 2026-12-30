@@ -2,6 +2,7 @@ package net.cit2ai.personality;
 
 import net.cit2ai.api.ActionType;
 import net.cit2ai.config.PluginSettings;
+import net.cit2ai.conversation.DelayMessageSet;
 import net.cit2ai.storage.DatabasePool;
 import net.cit2ai.storage.LegacyMigrator;
 import net.cit2ai.storage.Sql;
@@ -178,6 +179,18 @@ public final class NpcBindingStore {
                 ));
             }
         }
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT npc_uuid, kind, sort_order, message FROM " + tables.npcDelayMessages()
+                        + " ORDER BY npc_uuid, kind, sort_order"
+        ); ResultSet rs = statement.executeQuery()) {
+            while (rs.next()) {
+                Builder builder = builders.get(UUID.fromString(rs.getString("npc_uuid")));
+                if (builder == null) {
+                    continue;
+                }
+                builder.addDelayMessage(rs.getString("kind"), rs.getString("message"));
+            }
+        }
         Map<UUID, NpcBinding> loaded = new LinkedHashMap<>();
         for (Builder builder : builders.values()) {
             loaded.put(builder.npcId, builder.build());
@@ -227,6 +240,31 @@ public final class NpcBindingStore {
             }
             statement.executeBatch();
         }
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO " + tables.npcDelayMessages()
+                        + " (npc_uuid, kind, sort_order, message) VALUES (?, ?, ?, ?)"
+        )) {
+            writeDelayMessages(statement, binding.npcId().toString(), "considering", binding.delayMessages().considering());
+            writeDelayMessages(statement, binding.npcId().toString(), "thinking", binding.delayMessages().thinking());
+            writeDelayMessages(statement, binding.npcId().toString(), "fallback", binding.delayMessages().fallback());
+            statement.executeBatch();
+        }
+    }
+
+    private static void writeDelayMessages(
+            PreparedStatement statement,
+            String npcUuid,
+            String kind,
+            java.util.List<String> messages
+    ) throws SQLException {
+        int order = 0;
+        for (String message : messages) {
+            statement.setString(1, npcUuid);
+            statement.setString(2, kind);
+            statement.setInt(3, order++);
+            statement.setString(4, message);
+            statement.addBatch();
+        }
     }
 
     private void deleteChildren(Connection connection, TableNames tables, String npcUuid) throws SQLException {
@@ -234,11 +272,15 @@ public final class NpcBindingStore {
                 "DELETE FROM " + tables.npcWaypoints() + " WHERE npc_uuid = ?"
         ); PreparedStatement emotes = connection.prepareStatement(
                 "DELETE FROM " + tables.npcEmotes() + " WHERE npc_uuid = ?"
+        ); PreparedStatement delayMessages = connection.prepareStatement(
+                "DELETE FROM " + tables.npcDelayMessages() + " WHERE npc_uuid = ?"
         )) {
             waypoints.setString(1, npcUuid);
             waypoints.executeUpdate();
             emotes.setString(1, npcUuid);
             emotes.executeUpdate();
+            delayMessages.setString(1, npcUuid);
+            delayMessages.executeUpdate();
         }
     }
 
@@ -256,6 +298,9 @@ public final class NpcBindingStore {
         private final Set<ActionType> actions;
         private final Map<String, Waypoint> waypoints = new LinkedHashMap<>();
         private final Map<String, EmoteDefinition> emotes = new LinkedHashMap<>();
+        private final java.util.List<String> considering = new java.util.ArrayList<>();
+        private final java.util.List<String> thinking = new java.util.ArrayList<>();
+        private final java.util.List<String> fallback = new java.util.ArrayList<>();
 
         private Builder(UUID npcId, String personality, String displayName, Set<ActionType> actions) {
             this.npcId = npcId;
@@ -264,8 +309,28 @@ public final class NpcBindingStore {
             this.actions = actions;
         }
 
+        private void addDelayMessage(String kind, String message) {
+            if (message == null || message.isBlank()) {
+                return;
+            }
+            DelayMessageSet.Kind parsed = DelayMessageSet.Kind.parse(kind);
+            switch (parsed) {
+                case THINKING -> thinking.add(message);
+                case FALLBACK -> fallback.add(message);
+                case CONSIDERING -> considering.add(message);
+            }
+        }
+
         private NpcBinding build() {
-            return new NpcBinding(npcId, personality, displayName, actions, waypoints, emotes);
+            return new NpcBinding(
+                    npcId,
+                    personality,
+                    displayName,
+                    actions,
+                    waypoints,
+                    emotes,
+                    new DelayMessageSet(considering, thinking, fallback)
+            );
         }
     }
 }
