@@ -173,6 +173,9 @@ avatar:
   say-radius: 32.0
   persist: true
   restore-on-enable: true
+  # Keep the spawned avatar's chunks loaded while idle so Citizens cannot
+  # despawn it after a chunk unload. false restores the old idle ticket release.
+  keep-loaded: true
   # Blank or none keeps a fixed default skin that does not follow the NPC name.
   # A player name borrows that account's signed Mojang profile skin, for example HammerHedd.
   # Texture value and signature can be set instead:
