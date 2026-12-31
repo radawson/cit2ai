@@ -13,6 +13,9 @@ public final class AvatarChatAddressing {
         String text = message.trim();
         String lower = text.toLowerCase(Locale.ROOT);
         String name = avatarName.trim().toLowerCase(Locale.ROOT);
+        if (isServerBroadcastCommand(text)) {
+            return false;
+        }
         if (lower.startsWith("/ask ") || lower.equals("/ask")) {
             return true;
         }
@@ -20,7 +23,54 @@ public final class AvatarChatAddressing {
                 || lower.equals(name)) {
             return true;
         }
-        return lower.contains("@" + name);
+        return mentionsName(lower, name);
+    }
+
+    public static boolean inHearingRange(
+            boolean companionSpeaker,
+            boolean sameWorld,
+            double distance,
+            double radius
+    ) {
+        if (companionSpeaker) {
+            return true;
+        }
+        if (!sameWorld) {
+            return false;
+        }
+        double limit = radius <= 0 ? 32.0 : radius;
+        return distance <= limit;
+    }
+
+    public static boolean isServerBroadcastCommand(String message) {
+        if (message == null) {
+            return false;
+        }
+        String lower = message.trim().toLowerCase(Locale.ROOT);
+        return lower.equals("/say") || lower.startsWith("/say ");
+    }
+
+    private static boolean mentionsName(String lowerMessage, String lowerName) {
+        String mention = "@" + lowerName;
+        int from = 0;
+        while (from <= lowerMessage.length() - mention.length()) {
+            int at = lowerMessage.indexOf(mention, from);
+            if (at < 0) {
+                return false;
+            }
+            int after = at + mention.length();
+            boolean startOk = at == 0 || !isNameChar(lowerMessage.charAt(at - 1));
+            boolean endOk = after >= lowerMessage.length() || !isNameChar(lowerMessage.charAt(after));
+            if (startOk && endOk) {
+                return true;
+            }
+            from = at + 1;
+        }
+        return false;
+    }
+
+    private static boolean isNameChar(char value) {
+        return Character.isLetterOrDigit(value) || value == '_';
     }
 
     public static String stripAddress(String message, String avatarName) {

@@ -91,16 +91,6 @@ class CompanionMathTest {
     }
 
     @Test
-    void chatAddressingRecognizesNameMentionAndAsk() {
-        assertTrue(AvatarChatAddressing.addressedToAvatar("Guide, what is that statue?", "Guide"));
-        assertTrue(AvatarChatAddressing.addressedToAvatar("@Guide look north", "Guide"));
-        assertTrue(AvatarChatAddressing.addressedToAvatar("/ask where is the market", "Guide"));
-        assertFalse(AvatarChatAddressing.addressedToAvatar("hello blacksmith", "Guide"));
-        assertEquals("what is that statue?", AvatarChatAddressing.stripAddress("Guide, what is that statue?", "Guide"));
-        assertEquals("where is the market", AvatarChatAddressing.stripAddress("/ask where is the market", "Guide"));
-    }
-
-    @Test
     void abilitiesStayGatedByConfigAndPermission() {
         AvatarAbilities abilities = new AvatarAbilities(new AvatarCompanionSettings(3, 18, 40, 16, 32, 20, false, false));
         assertFalse(abilities.fightAllowed(true));

@@ -63,6 +63,12 @@ public final class AvatarService {
     private CompanionMath.FollowStance followStance;
     private Location lastFollowStand;
     private int followRefreshCounter;
+    private AvatarSkin currentSkin = AvatarSkin.defaults();
+    private String companionName = "";
+    private boolean lastSpawned;
+    private boolean companionWaiting;
+    private final AvatarMojangSkin mojangSkins = new AvatarMojangSkin();
+    private boolean applyingPlan;
 
     public AvatarService(Cit2AiPlugin plugin, AvatarSettings settings) {
         this.plugin = plugin;
@@ -73,6 +79,7 @@ public final class AvatarService {
         this.tickets = new AvatarChunkTickets(plugin);
         this.worldGuard = new WorldGuardGuard(plugin.getLogger());
         this.snapshots = new SnapshotService(plugin, settings);
+        this.currentSkin = settings.skin();
     }
 
     public void attachStore(AvatarStateStore store) {
@@ -95,12 +102,15 @@ public final class AvatarService {
     }
 
     public boolean companionActive() {
-        return companion && following;
+        return companion && following && !companionWaiting;
     }
 
     public String companionPlayerName() {
         Player player = followTarget == null ? null : Bukkit.getPlayer(followTarget);
-        return player == null ? "" : player.getName();
+        if (player != null) {
+            return player.getName();
+        }
+        return companionName == null ? "" : companionName;
     }
 
     public AvatarSettings settings() {
@@ -124,20 +134,106 @@ public final class AvatarService {
             return;
         }
         plugin.storageCall(store::load).whenComplete((state, error) -> Bukkit.getScheduler().runTask(plugin, () -> {
-            if (error != null || state == null || state.isEmpty() || !state.get().spawned()) {
+            if (error != null || state == null || state.isEmpty()) {
                 return;
             }
-            AvatarState saved = state.get();
-            persistedName = saved.name();
-            spawnedName = AvatarNames.displayName(saved.name(), null, saved.name(), settings.defaultName());
-            World world = Bukkit.getWorld(saved.world());
-            if (world == null) {
-                plugin.getLogger().warning("Saved avatar world '" + saved.world() + "' is not loaded.");
-                return;
-            }
-            Location location = new Location(world, saved.x(), saved.y(), saved.z(), saved.yaw(), saved.pitch());
-            spawnAt(location, spawnedName, saved.npcId(), saved.flying());
+            AvatarPresence.Plan plan = AvatarPresence.restore(
+                    state.get(),
+                    settings.persist(),
+                    settings.restoreOnEnable(),
+                    settings.defaultName()
+            );
+            applyPlan(plan, false);
         }));
+    }
+
+    public String reloadAvatar() {
+        plugin.reloadPlugin();
+        AvatarSettings fresh = plugin.avatarSettings();
+        reload(fresh);
+        AvatarState saved = loadStateNow();
+        NPC npc = npc();
+        boolean liveSpawned = npc != null && npc.isSpawned() && npc.getEntity() != null;
+        if (!liveSpawned && (saved == null || !saved.spawned())) {
+            return "Avatar is not spawned.";
+        }
+        Location live = liveSpawned ? npc.getEntity().getLocation() : null;
+        AvatarPresence.Plan plan = AvatarPresence.reload(
+                saved,
+                live == null || live.getWorld() == null ? null : live.getWorld().getName(),
+                live == null ? null : live.getX(),
+                live == null ? null : live.getY(),
+                live == null ? null : live.getZ(),
+                live == null ? null : live.getYaw(),
+                live == null ? null : live.getPitch(),
+                flying,
+                companion,
+                followTarget,
+                companionName,
+                fresh.defaultName(),
+                skinForReload(fresh.skin(), saved)
+        );
+        if (!plan.restore()) {
+            return "No saved avatar state to reload.";
+        }
+        String applied = applyPlan(plan, true);
+        persistSoon();
+        return applied;
+    }
+
+    public String rename(String name) {
+        if (name == null || name.isBlank()) {
+            return "Usage: /cit2ai avatar rename <name>";
+        }
+        String npcName = name.trim();
+        spawnedName = npcName;
+        persistedName = npcName;
+        NPC npc = npc();
+        if (npc != null) {
+            npc.setName(npcName);
+            applySkin(npc);
+        }
+        persistSoon();
+        return "Avatar renamed to " + npcName + ".";
+    }
+
+    public String setSkin(String requested) {
+        if (requested == null || requested.isBlank()) {
+            return "Usage: /cit2ai avatar skin <player|clear>";
+        }
+        if (requested.equalsIgnoreCase("clear") || requested.equalsIgnoreCase("none")) {
+            currentSkin = AvatarSkin.defaults();
+            NPC npc = npc();
+            if (npc != null) {
+                applySkin(npc);
+            }
+            persistSoon();
+            return "Avatar skin cleared. The default skin stays independent of the name.";
+        }
+        AvatarSkin requestedSkin = AvatarSkin.player(requested);
+        AvatarSkin cached = currentSkin.samePlayer(requestedSkin.playerName()) ? currentSkin : requestedSkin;
+        currentSkin = cached;
+        NPC npc = npc();
+        if (npc != null) {
+            applySkin(npc);
+        }
+        refreshPlayerSkin(requestedSkin, cached);
+        persistSoon();
+        return "Avatar skin set to Mojang profile " + requestedSkin.playerName() + ".";
+    }
+
+    public boolean canAddress(Player player) {
+        if (player == null) {
+            return false;
+        }
+        NPC npc = npc();
+        if (npc == null || !npc.isSpawned() || npc.getEntity() == null) {
+            return false;
+        }
+        boolean companionSpeaker = companion && followTarget != null && followTarget.equals(player.getUniqueId());
+        boolean sameWorld = player.getWorld() == npc.getEntity().getWorld();
+        double distance = sameWorld ? player.getLocation().distance(npc.getEntity().getLocation()) : Double.MAX_VALUE;
+        return AvatarChatAddressing.inHearingRange(companionSpeaker, sameWorld, distance, settings.askRadius());
     }
 
     public String spawn(Location location, String name) {
@@ -155,6 +251,10 @@ public final class AvatarService {
         );
         spawnedName = npcName;
         persistedName = npcName;
+        if (currentSkin == null || currentSkin.isDefault()) {
+            currentSkin = settings.skin();
+        }
+        refreshConfiguredSkin();
         stop("spawn");
         existing = npc();
         if (existing != null) {
@@ -193,6 +293,12 @@ public final class AvatarService {
         }
         tickets.releaseAll();
         ticketsHeld = false;
+        lastSpawned = false;
+        companion = false;
+        following = false;
+        followTarget = null;
+        companionName = "";
+        companionWaiting = false;
         persist(false, false);
         return "Avatar despawned.";
     }
@@ -324,6 +430,9 @@ public final class AvatarService {
         }
         String player = companionPlayerName();
         stop("companion off");
+        companionName = "";
+        companionWaiting = false;
+        persistSoon();
         publish("companion_stop", Map.of("player", player));
         return "Companion mode off.";
     }
@@ -335,6 +444,8 @@ public final class AvatarService {
         following = true;
         companion = companionMode;
         followTarget = player.getUniqueId();
+        companionName = companionMode ? player.getName() : companionName;
+        companionWaiting = false;
         flying = false;
         npc.setFlyable(false);
         lastCompanionWorld = player.getWorld().getName();
@@ -344,6 +455,7 @@ public final class AvatarService {
         npc.getNavigator().setPaused(false);
         resetFollowMotion();
         tickFollow(npc);
+        persistSoon();
         return job.summary();
     }
 
@@ -397,14 +509,20 @@ public final class AvatarService {
         return "Told " + player.getName() + ": " + safe;
     }
 
-    public void onAddressedChat(Player player, String rawMessage) {
+    public boolean onAddressedChat(Player player, String rawMessage) {
         if (player == null || !player.hasPermission("cit2ai.avatar.ask")) {
-            return;
+            return false;
+        }
+        if (AvatarChatAddressing.isServerBroadcastCommand(rawMessage)) {
+            return false;
         }
         NPC npc = npc();
         String name = displayName(npc);
         if (!AvatarChatAddressing.addressedToAvatar(rawMessage, name)) {
-            return;
+            return false;
+        }
+        if (!canAddress(player)) {
+            return false;
         }
         String text = AvatarChatAddressing.stripAddress(rawMessage, name);
         if (plugin.promptGuard() != null) {
@@ -420,6 +538,41 @@ public final class AvatarService {
                 : plugin.promptGuard().sanitizeUntrusted(rawMessage, ScanMode.PLAYER, "avatar-chat"));
         publish("player_chat", data);
         markActive();
+        return true;
+    }
+
+    public void onCompanionQuit(Player player) {
+        if (player == null) {
+            return;
+        }
+        AvatarPresence.CompanionMode mode = AvatarPresence.afterQuit(companion, followTarget, player.getUniqueId());
+        if (mode != AvatarPresence.CompanionMode.WAITING) {
+            return;
+        }
+        companionWaiting = true;
+        NPC npc = npc();
+        if (npc != null && npc.isSpawned()) {
+            npc.getNavigator().cancelNavigation();
+            npc.getNavigator().setPaused(true);
+        }
+        persistSoon();
+    }
+
+    public void onCompanionJoin(Player player) {
+        if (player == null) {
+            return;
+        }
+        AvatarPresence.CompanionMode mode = AvatarPresence.afterJoin(companion, followTarget, player.getUniqueId());
+        if (mode != AvatarPresence.CompanionMode.FOLLOWING) {
+            return;
+        }
+        companionWaiting = false;
+        companionName = player.getName();
+        NPC npc = requireSpawned();
+        if (npc == null) {
+            return;
+        }
+        resumeCompanion(player);
     }
 
     public void onCompanionWorldChange(Player player) {
@@ -473,15 +626,20 @@ public final class AvatarService {
             npc.getNavigator().cancelNavigation();
         }
         motionEpoch++;
-        following = false;
-        companion = false;
-        followTarget = null;
+        if (!applyingPlan) {
+            following = false;
+            companion = false;
+            followTarget = null;
+            companionWaiting = false;
+        }
         moveTarget = null;
         moveChunkReady = false;
         catchUpPending = false;
         resetFollowMotion();
         jobs.cancelActive(reason == null ? "stopped" : reason);
-        persistSoon();
+        if (!applyingPlan) {
+            persistSoon();
+        }
         return "Avatar stopped.";
     }
 
@@ -523,7 +681,7 @@ public final class AvatarService {
     }
 
     public void shutdown() {
-        persist(npc() != null && npc().isSpawned(), true);
+        persist(lastSpawned || (npc() != null && npc().isSpawned()), true);
         tickets.releaseAll();
         snapshots.close();
     }
@@ -652,6 +810,12 @@ public final class AvatarService {
         Player player = followTarget == null ? null : Bukkit.getPlayer(followTarget);
         AvatarJob job = jobs.active();
         if (player == null || !player.isOnline()) {
+            if (companion) {
+                companionWaiting = true;
+                npc.getNavigator().cancelNavigation();
+                npc.getNavigator().setPaused(true);
+                return;
+            }
             following = false;
             companion = false;
             if (job != null) {
@@ -659,6 +823,7 @@ public final class AvatarService {
             }
             return;
         }
+        companionWaiting = false;
         if (!worldGuard.allowed(player.getLocation())) {
             stop("WorldGuard");
             if (job != null) {
@@ -973,7 +1138,9 @@ public final class AvatarService {
         persistedName = spawnedName;
         npc.getOrAddTrait(AvatarTrait.class);
         applySafety(npc);
+        applySkin(npc);
         npcId = npc.getUniqueId();
+        lastSpawned = true;
         flying = fly;
         npc.setFlyable(fly);
         holdTickets(location);
@@ -989,6 +1156,7 @@ public final class AvatarService {
                 current.spawn(spawn);
             }
             applySafety(current);
+            applySkin(current);
             applyLook(current, spawn.getYaw(), spawn.getPitch());
             persistSoon();
         }, () -> plugin.getLogger().warning("Avatar spawn chunk is not generated at " + spawn), null);
@@ -1143,11 +1311,12 @@ public final class AvatarService {
     }
 
     private boolean isActive(NPC npc) {
-        if (following || moveTarget != null) {
+        if ((following && !companionWaiting) || moveTarget != null) {
             return true;
         }
         AvatarJob job = jobs.active();
-        if (job != null && !job.status().terminal()) {
+        if (job != null && !job.status().terminal()
+                && !(companionWaiting && job.kind() == AvatarJob.Kind.FOLLOW)) {
             return true;
         }
         if (npc.getNavigator().isNavigating()) {
@@ -1193,7 +1362,7 @@ public final class AvatarService {
 
     private void persistSoon() {
         lastPersistMs = System.currentTimeMillis();
-        persist(npc() != null && npc().isSpawned(), false);
+        persist(lastSpawned || (npc() != null && npc().isSpawned()), false);
     }
 
     private void persist(boolean spawned, boolean sync) {
@@ -1225,12 +1394,12 @@ public final class AvatarService {
         }
         if (location == null || location.getWorld() == null) {
             if (!spawned) {
-                AvatarState state = new AvatarState(id, numeric, name, "", 0, 0, 0, 0, 0, flying, false, System.currentTimeMillis());
+                AvatarState state = stateSnapshot(id, numeric, name, "", 0, 0, 0, 0, 0, false);
                 saveState(state, sync);
             }
             return;
         }
-        AvatarState state = new AvatarState(
+        AvatarState state = stateSnapshot(
                 id,
                 numeric,
                 name,
@@ -1240,11 +1409,41 @@ public final class AvatarService {
                 location.getZ(),
                 yaw,
                 pitch,
-                flying,
-                spawned,
-                System.currentTimeMillis()
+                spawned
         );
         saveState(state, sync);
+    }
+
+    private AvatarState stateSnapshot(
+            UUID id,
+            int numeric,
+            String name,
+            String world,
+            double x,
+            double y,
+            double z,
+            float yaw,
+            float pitch,
+            boolean spawned
+    ) {
+        return new AvatarState(
+                id,
+                numeric,
+                name,
+                world,
+                x,
+                y,
+                z,
+                yaw,
+                pitch,
+                flying,
+                spawned,
+                System.currentTimeMillis(),
+                companion && followTarget != null,
+                followTarget,
+                companionName,
+                currentSkin == null ? AvatarSkin.defaults() : currentSkin
+        );
     }
 
     private String displayName(NPC npc) {
@@ -1274,5 +1473,165 @@ public final class AvatarService {
             return;
         }
         plugin.storageRunLogged("save avatar state", () -> store.save(state));
+    }
+
+    private String applyPlan(AvatarPresence.Plan plan, boolean fromReload) {
+        if (plan == null || !plan.restore()) {
+            return "No saved avatar state to restore.";
+        }
+        World world = Bukkit.getWorld(plan.world());
+        if (world == null) {
+            plugin.getLogger().warning("Saved avatar world '" + plan.world() + "' is not loaded.");
+            return "Saved avatar world '" + plan.world() + "' is not loaded.";
+        }
+        applyingPlan = true;
+        try {
+            stop(fromReload ? "reload" : "restore");
+            persistedName = plan.name();
+            spawnedName = plan.name();
+            currentSkin = plan.skin() == null ? AvatarSkin.defaults() : plan.skin();
+            companion = plan.companion();
+            followTarget = plan.companionId();
+            companionName = plan.companionName() == null ? "" : plan.companionName();
+            following = plan.companion();
+            companionWaiting = plan.companion() && (followTarget == null || Bukkit.getPlayer(followTarget) == null);
+            Location location = new Location(world, plan.x(), plan.y(), plan.z(), plan.yaw(), plan.pitch());
+            NPC existing = npc();
+            if (fromReload && existing != null && existing.isSpawned()) {
+                existing.despawn(DespawnReason.PLUGIN);
+            }
+            spawnAt(location, plan.name(), restoreNpcId(plan, existing), plan.flying());
+            refreshConfiguredSkin();
+            if (plan.companion() && followTarget != null) {
+                Player target = Bukkit.getPlayer(followTarget);
+                if (target != null && target.isOnline()) {
+                    resumeCompanion(target);
+                } else {
+                    companionWaiting = true;
+                    NPC npc = npc();
+                    if (npc != null && npc.isSpawned()) {
+                        npc.getNavigator().cancelNavigation();
+                        npc.getNavigator().setPaused(true);
+                    }
+                }
+            }
+            persistSoon();
+            String verb = fromReload ? "reloaded" : "restored";
+            return "Avatar " + verb + " as " + plan.name() + ".";
+        } finally {
+            applyingPlan = false;
+        }
+    }
+
+    private UUID restoreNpcId(AvatarPresence.Plan plan, NPC existing) {
+        if (plan != null && plan.npcId() != null) {
+            return plan.npcId();
+        }
+        if (existing != null) {
+            return existing.getUniqueId();
+        }
+        return npcId;
+    }
+
+    private AvatarState loadStateNow() {
+        if (store == null) {
+            return null;
+        }
+        try {
+            return store.load().orElse(null);
+        } catch (RuntimeException ex) {
+            plugin.getLogger().warning("Unable to load avatar state: " + ex.getMessage());
+            return null;
+        }
+    }
+
+    private void applySkin(NPC npc) {
+        AvatarSkinApplier.apply(npc, currentSkin, plugin.getLogger());
+    }
+
+    private void resumeMotionAfterSkin() {
+        if (!following || companionWaiting || followTarget == null) {
+            return;
+        }
+        Player player = Bukkit.getPlayer(followTarget);
+        if (player != null && player.isOnline()) {
+            resumeCompanion(player);
+        }
+    }
+
+    private void resumeCompanion(Player player) {
+        if (player == null || !player.isOnline()) {
+            companionWaiting = companion;
+            return;
+        }
+        companion = true;
+        following = true;
+        companionWaiting = false;
+        followTarget = player.getUniqueId();
+        companionName = player.getName();
+        flying = false;
+        NPC npc = requireSpawned();
+        if (npc == null) {
+            return;
+        }
+        npc.setFlyable(false);
+        lastCompanionWorld = player.getWorld().getName();
+        lastCompanionLocation = player.getLocation().clone();
+        npc.getNavigator().setPaused(false);
+        resetFollowMotion();
+        markActive();
+        tickFollow(npc);
+        persistSoon();
+    }
+
+    private AvatarSkin skinForReload(AvatarSkin configSkin, AvatarState saved) {
+        AvatarSkin chosen = configSkin == null ? AvatarSkin.defaults() : configSkin;
+        if (chosen.kind() == AvatarSkin.Kind.PLAYER && saved != null && saved.skin() != null
+                && saved.skin().samePlayer(chosen.playerName()) && saved.skin().hasCachedTexture()) {
+            return saved.skin();
+        }
+        if (chosen.kind() == AvatarSkin.Kind.PLAYER && currentSkin.samePlayer(chosen.playerName())
+                && currentSkin.hasCachedTexture()) {
+            return currentSkin;
+        }
+        return chosen;
+    }
+
+    private void refreshConfiguredSkin() {
+        if (currentSkin != null && currentSkin.kind() == AvatarSkin.Kind.PLAYER) {
+            refreshPlayerSkin(currentSkin, currentSkin);
+        }
+    }
+
+    private void refreshPlayerSkin(AvatarSkin requested, AvatarSkin cached) {
+        if (requested == null || requested.kind() != AvatarSkin.Kind.PLAYER) {
+            return;
+        }
+        mojangSkins.fetch(requested.playerName()).whenComplete((profile, error) ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    AvatarMojangSkin.Profile fetched = error == null && profile != null ? profile.orElse(null) : null;
+                    AvatarSkin resolved = AvatarMojangSkin.resolve(requested, cached, fetched);
+                    if (currentSkin == null || currentSkin.kind() != AvatarSkin.Kind.PLAYER
+                            || !currentSkin.samePlayer(requested.playerName())) {
+                        return;
+                    }
+                    boolean textureChanged = !currentSkin.hasCachedTexture()
+                            || !currentSkin.texture().equals(resolved.texture())
+                            || !currentSkin.signature().equals(resolved.signature());
+                    currentSkin = resolved;
+                    NPC npc = npc();
+                    if (npc != null && textureChanged) {
+                        applySkin(npc);
+                        resumeMotionAfterSkin();
+                    }
+                    persistSoon();
+                    if ((fetched == null || !fetched.complete()) && resolved.hasCachedTexture()) {
+                        plugin.getLogger().info("Using cached Mojang skin for " + requested.playerName()
+                                + " because the profile lookup did not return a signed texture.");
+                    } else if (fetched == null || !fetched.complete()) {
+                        plugin.getLogger().warning("Unable to fetch Mojang skin for " + requested.playerName()
+                                + " and no cached texture is stored.");
+                    }
+                }));
     }
 }

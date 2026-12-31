@@ -17,6 +17,8 @@ public final class AvatarSettings {
     private final double sayRadius;
     private final boolean persist;
     private final boolean restoreOnEnable;
+    private final AvatarSkin skin;
+    private final double askRadius;
     private final int cameraWidth;
     private final int cameraHeight;
     private final double cameraFov;
@@ -47,6 +49,8 @@ public final class AvatarSettings {
             double sayRadius,
             boolean persist,
             boolean restoreOnEnable,
+            AvatarSkin skin,
+            double askRadius,
             int cameraWidth,
             int cameraHeight,
             double cameraFov,
@@ -76,6 +80,8 @@ public final class AvatarSettings {
         this.sayRadius = sayRadius <= 0 ? 32.0 : sayRadius;
         this.persist = persist;
         this.restoreOnEnable = restoreOnEnable;
+        this.skin = skin == null ? AvatarSkin.defaults() : skin;
+        this.askRadius = askRadius <= 0 ? 32.0 : askRadius;
         this.cameraWidth = clamp(cameraWidth, 160, 3840, 1280);
         this.cameraHeight = clamp(cameraHeight, 90, 2160, 720);
         this.cameraFov = cameraFov <= 1 ? 70.0 : Math.min(120.0, cameraFov);
@@ -108,6 +114,8 @@ public final class AvatarSettings {
                 config.getDouble("avatar.say-radius", 32.0),
                 config.getBoolean("avatar.persist", true),
                 config.getBoolean("avatar.restore-on-enable", true),
+                AvatarSkin.parse(config.get("avatar.skin", "none")),
+                config.getDouble("avatar.ask-radius", 32.0),
                 config.getInt("camera.width", 1280),
                 config.getInt("camera.height", 720),
                 config.getDouble("camera.fov", 70.0),
@@ -189,6 +197,8 @@ public final class AvatarSettings {
     public double sayRadius() { return sayRadius; }
     public boolean persist() { return persist; }
     public boolean restoreOnEnable() { return restoreOnEnable; }
+    public AvatarSkin skin() { return skin; }
+    public double askRadius() { return askRadius; }
     public int cameraWidth() { return cameraWidth; }
     public int cameraHeight() { return cameraHeight; }
     public double cameraFov() { return cameraFov; }

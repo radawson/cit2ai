@@ -39,6 +39,9 @@ Console and operators with `cit2ai.admin.avatar` can run:
 | `/cit2ai avatar job [id]` | Show job state: running, arrived, blocked, timed out, or cancelled. |
 | `/cit2ai avatar events [afterId]` | Drain assistant events after an id. |
 | `/cit2ai avatar abilities` | Show whether later fight/carry abilities are enabled. |
+| `/cit2ai avatar reload` | Despawn and respawn from saved state, applying current config name, skin, and companion settings. Location and companion target stay the same. Also available as `/cit2ai reload avatar`. |
+| `/cit2ai avatar rename <name>` | Change the NPC name and persist it. The skin stays independent of the name. |
+| `/cit2ai avatar skin <player\|clear>` | Borrow a signed Mojang profile skin by player name, or `clear` to keep the fixed default. |
 
 Walk and fly stay in the current world. Use `tp` to change worlds. Long moves return a job id immediately. Poll `job` until the state is `arrived`, `blocked`, or `timed_out`.
 
@@ -56,7 +59,7 @@ The avatar holds plugin chunk tickets around itself only while it is active. Tic
 - steps aside in doorways so it does not block the player
 - stays invulnerable and still cannot break, place, open inventories, pick up items, or use economy
 
-Players can address the avatar by name (`Guide, what is that statue?`), by mention (`@Guide`), or with `/ask <message>`. Those messages are stored as `player_chat` events for the external assistant. The plugin does not send town-NPC Ollama traffic for avatar chat.
+Players talk to the avatar with `/ask <message>` or by addressing it in normal chat, for example `Minecraft, what is that statue?` or `@Minecraft`. Name matching is case-insensitive. Addressed chat works whether companion mode is on or off. The companion target can address the avatar from anywhere; other players must be within `avatar.ask-radius`. Those messages are stored as `player_chat` events for the external assistant. `/say` is a server broadcast command and is not captured. The plugin does not send town-NPC Ollama traffic for avatar chat.
 
 Assistant events, polled with `/cit2ai avatar events` or `GET /v1/avatar/events?after=`:
 
@@ -117,7 +120,28 @@ POST paths match the console actions: `/spawn`, `/despawn`, `/walk`, `/fly`, `/t
 
 ## Persistence
 
-Avatar UUID, name, pose, flying flag, and spawned flag are stored in SQL table `cit2ai_avatar_state` (prefix configurable). SQLite is the default. MySQL uses the same table. On enable, a spawned avatar is restored if `avatar.restore-on-enable` is true. `avatar.name` is only the default when spawn omits a name. Say, tell, and `avatar_say` events use the spawned name stored with that state.
+Avatar UUID, name, pose, flying flag, spawned flag, companion target, and skin are stored in SQL table `cit2ai_avatar_state` (prefix configurable). SQLite is the default. MySQL uses the same table. On enable, a spawned avatar is restored if `avatar.restore-on-enable` is true, using the saved name, location, skin, and companion target. `avatar.name` is only the default when spawn omits a name. Say, tell, and `avatar_say` events use the spawned name stored with that state.
+
+The avatar stays in the world when the companion player logs out and across server restarts. If the companion target is offline, the avatar idles in place and does not keep chunk tickets beyond `avatar.chunk-ticket-radius` after the idle timeout. When that player logs back in, companion follow resumes automatically.
+
+`/cit2ai avatar reload` (or `/cit2ai reload avatar`) despawns and respawns the avatar from saved state and applies the current config name, skin, and companion settings without a server restart. Location and companion target are kept. Use this after changing `avatar.name` or `avatar.skin` if a restart restored a stale name such as `Guide`.
+
+## Skin
+
+`avatar.skin` defaults to `none` (blank is the same). That keeps a fixed default skin that does not follow the NPC name. Citizens player NPCs otherwise fetch the Mojang skin for the NPC name, so renaming `Guide` to `Minecraft` would change the skin.
+
+Set `avatar.skin` to a player name to borrow that account's signed Mojang profile skin. The plugin looks up the profile by name through the Mojang API. It does not copy the live player's current skin, so another plugin that changes an online player's appearance cannot change the avatar. The texture value and signature are cached in avatar state so the skin survives restarts and Mojang API outages.
+
+A texture value and signature can be set instead:
+
+```yaml
+avatar:
+  skin:
+    texture: "<base64 value>"
+    signature: "<base64 signature>"
+```
+
+`/cit2ai avatar skin <player>` changes the skin live and persists it. `/cit2ai avatar skin clear` returns to the fixed default. Renaming never changes the skin because Citizens `SkinTrait` default-skin fetching stays disabled.
 
 ## Verification
 
@@ -135,6 +159,8 @@ cit2ai avatar say I can see the market from here.
 cit2ai avatar tell <yourName> Checking the statue north of the market.
 cit2ai avatar events
 cit2ai avatar companion off
+cit2ai avatar reload
+cit2ai avatar skin clear
 cit2ai avatar despawn
 ```
 

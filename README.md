@@ -148,6 +148,7 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai attach [npc]` | Attach the `cit2ai` trait to a selected, named, or numbered NPC |
 | `/cit2ai detach [npc]` | Remove the trait and the NPC binding |
 | `/cit2ai reload` | Reload config, personality text files, and NPC bindings from SQL |
+| `/cit2ai reload avatar` | Respawn the assistant avatar from saved state and apply current avatar config |
 | `/cit2ai list` | List NPCs that have the trait |
 | `/cit2ai inspect [npc] [player]` | Show personality, waypoints, and optional player memory |
 | `/cit2ai memory list [npc] [player]` | List world facts and optional player memories |
@@ -155,7 +156,7 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai memory clear npc <npc>` | Clear one NPC's memories |
 | `/cit2ai status` | Show Ollama reachability, queue state, and loaded personalities |
 | `/cit2ai avatar ...` | Spawn, move, and photograph with the assistant avatar |
-| `/ask [message]` | Address a message to the assistant avatar |
+| `/ask [message]` | Address a message to the assistant avatar. Normal chat such as `Minecraft, ...` or `@Minecraft` also works. |
 | `/cit2ai delaymsg [npc]` | Show NPC, personality, and resolved delay messages |
 | `/cit2ai delaymsg <npc> <message>` | Set the NPC considering override |
 | `/cit2ai delaymsg <npc> add [considering\|thinking\|fallback] <message>` | Append an NPC delay line |
@@ -267,6 +268,10 @@ database:
 The avatar is a Citizens player-type NPC with the `cit2aiavatar` trait. It is separate from town conversation NPCs. Console commands such as `/cit2ai avatar spawn`, `walk`, `fly`, `tp`, `look`, `snap`, and `companion` are meant to be driven over SSH. A localhost REST API can do the same work when `avatar.rest.enabled` is true.
 
 `snap` writes a PNG from the avatar eye using a server-side raycaster and also prints a BlueMap free-flight URL. Companion mode follows a chosen player across worlds, reports addressed chat and nearby hostiles as events, and keeps the same safety defaults: invulnerable, no building, no inventory, no economy.
+
+The avatar stays spawned when the companion player logs out and after a restart. Restore uses the saved name, location, skin, and companion target. If the companion is offline, the avatar idles in place and resumes following when that player returns. Players address it with `/ask` or by name in chat.
+
+`avatar.skin` defaults to `none`, which keeps a fixed skin independent of the NPC name. A player name such as `HammerHedd` fetches that account's signed Mojang profile skin and caches the texture in avatar state. `avatar.ask-radius` defaults to `32.0`; the companion target can address the avatar from anywhere.
 
 Full setup, command, REST, camera, and verification notes are in [docs/avatar-camera.md](docs/avatar-camera.md).
 
