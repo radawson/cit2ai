@@ -58,6 +58,11 @@ public final class AvatarService {
     private boolean moveChunkReady;
     private boolean catchUpPending;
     private long catchUpRetryAfterMs;
+    private String spawnedName;
+    private String persistedName;
+    private CompanionMath.FollowStance followStance;
+    private Location lastFollowStand;
+    private int followRefreshCounter;
 
     public AvatarService(Cit2AiPlugin plugin, AvatarSettings settings) {
         this.plugin = plugin;
@@ -123,13 +128,15 @@ public final class AvatarService {
                 return;
             }
             AvatarState saved = state.get();
+            persistedName = saved.name();
+            spawnedName = AvatarNames.displayName(saved.name(), null, saved.name(), settings.defaultName());
             World world = Bukkit.getWorld(saved.world());
             if (world == null) {
                 plugin.getLogger().warning("Saved avatar world '" + saved.world() + "' is not loaded.");
                 return;
             }
             Location location = new Location(world, saved.x(), saved.y(), saved.z(), saved.yaw(), saved.pitch());
-            spawnAt(location, saved.name(), saved.npcId(), saved.flying());
+            spawnAt(location, spawnedName, saved.npcId(), saved.flying());
         }));
     }
 
@@ -140,10 +147,20 @@ public final class AvatarService {
         if (!worldGuard.allowed(location)) {
             return "WorldGuard blocked the avatar from entering that location.";
         }
-        String npcName = name == null || name.isBlank() ? settings.defaultName() : name.trim();
-        stop("spawn");
         NPC existing = npc();
+        String npcName = AvatarNames.resolveSpawnName(
+                name,
+                existing == null ? spawnedName : existing.getName(),
+                settings.defaultName()
+        );
+        spawnedName = npcName;
+        persistedName = npcName;
+        stop("spawn");
+        existing = npc();
         if (existing != null) {
+            if (!npcName.equals(existing.getName())) {
+                existing.setName(npcName);
+            }
             applySafety(existing);
             markActive();
             ChunkLoad ready = relocate(location);
@@ -325,11 +342,8 @@ public final class AvatarService {
         AvatarJob job = jobs.start(new AvatarJob(AvatarJob.Kind.FOLLOW, player.getWorld().getName(),
                 player.getLocation().getX(), player.getLocation().getY(), player.getLocation().getZ(), player.getName()));
         npc.getNavigator().setPaused(false);
-        if (companionMode) {
-            navigateCompanion(npc, player);
-        } else {
-            npc.getNavigator().setTarget(player, false);
-        }
+        resetFollowMotion();
+        tickFollow(npc);
         return job.summary();
     }
 
@@ -343,7 +357,8 @@ public final class AvatarService {
         }
         markActive();
         String safe = safeAvatarSpeech(message);
-        String line = npc.getName() + ": " + safe;
+        String speaker = displayName(npc);
+        String line = speaker + ": " + safe;
         Location origin = npc.getEntity().getLocation();
         for (Player player : origin.getWorld().getPlayers()) {
             if (player.getLocation().distance(origin) <= settings.sayRadius()) {
@@ -351,7 +366,7 @@ public final class AvatarService {
             }
         }
         plugin.getLogger().info("[avatar] " + line);
-        publish("avatar_say", Map.of("channel", "public", "message", safe));
+        publish("avatar_say", Map.of("channel", "public", "name", speaker, "message", safe));
         return "Said: " + safe;
     }
 
@@ -369,10 +384,16 @@ public final class AvatarService {
         }
         markActive();
         String safe = safeAvatarSpeech(message);
-        String line = npc.getName() + " whispers: " + safe;
+        String speaker = displayName(npc);
+        String line = speaker + " whispers: " + safe;
         player.sendMessage(line);
         plugin.getLogger().info("[avatar] " + line + " -> " + player.getName());
-        publish("avatar_say", Map.of("channel", "private", "player", player.getName(), "message", safe));
+        publish("avatar_say", Map.of(
+                "channel", "private",
+                "name", speaker,
+                "player", player.getName(),
+                "message", safe
+        ));
         return "Told " + player.getName() + ": " + safe;
     }
 
@@ -381,7 +402,7 @@ public final class AvatarService {
             return;
         }
         NPC npc = npc();
-        String name = npc == null ? settings.defaultName() : npc.getName();
+        String name = displayName(npc);
         if (!AvatarChatAddressing.addressedToAvatar(rawMessage, name)) {
             return;
         }
@@ -458,6 +479,7 @@ public final class AvatarService {
         moveTarget = null;
         moveChunkReady = false;
         catchUpPending = false;
+        resetFollowMotion();
         jobs.cancelActive(reason == null ? "stopped" : reason);
         persistSoon();
         return "Avatar stopped.";
@@ -646,15 +668,16 @@ public final class AvatarService {
         }
         boolean sameWorld = npc.getEntity().getWorld() == player.getWorld();
         double distance = sameWorld ? npc.getEntity().getLocation().distance(player.getLocation()) : Double.MAX_VALUE;
+        followRefreshCounter++;
         if (companion) {
-            if (CompanionMath.shouldCatchUp(distance, sameWorld, companionSettings.catchUpDistance())) {
-                catchUp(npc, player);
-            } else if (CompanionMath.tooClose(distance, companionSettings.spacing()) && inDoorway(player.getLocation())) {
-                Location aside = asideLocation(player);
-                npc.getNavigator().setTarget(aside);
-            } else {
-                navigateCompanion(npc, player);
-            }
+            CompanionMath.FollowStance next = CompanionMath.followStance(
+                    distance,
+                    sameWorld,
+                    companionSettings.spacing(),
+                    companionSettings.catchUpDistance(),
+                    followStance
+            );
+            applyCompanionStance(npc, player, next);
             markActive();
             return;
         }
@@ -663,20 +686,131 @@ public final class AvatarService {
             }, jobs.active());
             return;
         }
-        if (!npc.getNavigator().isNavigating()) {
-            npc.getNavigator().setTarget(player, false);
-        }
+        CompanionMath.FollowStance next = CompanionMath.followStance(
+                distance,
+                true,
+                companionSettings.spacing(),
+                Double.MAX_VALUE,
+                followStance
+        );
+        applyFollowStance(npc, player, next);
         markActive();
     }
 
-    private void navigateCompanion(NPC npc, Player player) {
-        Location stand = standLocation(player);
-        npc.getNavigator().getDefaultParameters().speedModifier(
+    private void applyCompanionStance(NPC npc, Player player, CompanionMath.FollowStance next) {
+        if (next == CompanionMath.FollowStance.CATCH_UP) {
+            followStance = next;
+            catchUp(npc, player);
+            return;
+        }
+        if (next == CompanionMath.FollowStance.HOLD) {
+            holdAndLook(npc, player);
+            followStance = next;
+            return;
+        }
+        boolean entering = followStance != next;
+        followStance = next;
+        if (next == CompanionMath.FollowStance.STEP_BACK && inDoorway(player.getLocation())) {
+            navigateToStand(npc, player, asideLocation(player), entering);
+            return;
+        }
+        navigateToStand(npc, player, standLocation(player), entering);
+    }
+
+    private void applyFollowStance(NPC npc, Player player, CompanionMath.FollowStance next) {
+        if (next == CompanionMath.FollowStance.HOLD) {
+            holdAndLook(npc, player);
+            followStance = next;
+            return;
+        }
+        boolean entering = followStance != next;
+        followStance = next;
+        if (next == CompanionMath.FollowStance.STEP_BACK) {
+            if (inDoorway(player.getLocation())) {
+                navigateToStand(npc, player, asideLocation(player), entering);
+            } else {
+                navigateToStand(npc, player, standLocation(player), entering);
+            }
+            return;
+        }
+        navigateToPlayer(npc, player, entering);
+    }
+
+    private void holdAndLook(NPC npc, Player player) {
+        if (npc.getNavigator().isNavigating() || followStance != CompanionMath.FollowStance.HOLD) {
+            npc.getNavigator().cancelNavigation();
+        }
+        npc.getNavigator().setPaused(true);
+        lookAtPlayer(npc, player);
+    }
+
+    private void navigateToStand(NPC npc, Player player, Location stand, boolean force) {
+        configureStandNavigator(npc, player);
+        CompanionMath.Point previous = lastFollowStand == null
+                ? null
+                : new CompanionMath.Point(lastFollowStand.getX(), lastFollowStand.getY(), lastFollowStand.getZ());
+        CompanionMath.Point next = new CompanionMath.Point(stand.getX(), stand.getY(), stand.getZ());
+        boolean moved = lastFollowStand == null
+                || lastFollowStand.getWorld() != stand.getWorld()
+                || CompanionMath.targetMoved(previous, next);
+        if (force || moved || (!npc.getNavigator().isNavigating() && followRefreshDue())) {
+            npc.getNavigator().setPaused(false);
+            npc.getNavigator().setTarget(stand);
+            lastFollowStand = stand.clone();
+        }
+    }
+
+    private void navigateToPlayer(NPC npc, Player player, boolean force) {
+        configureFollowNavigator(npc, player);
+        boolean targetingPlayer = npc.getNavigator().getEntityTarget() != null
+                && npc.getNavigator().getEntityTarget().getTarget() == player;
+        if (force || !targetingPlayer || (!npc.getNavigator().isNavigating() && followRefreshDue())) {
+            npc.getNavigator().setPaused(false);
+            npc.getNavigator().setTarget(player, false);
+        }
+        lastFollowStand = player.getLocation().clone();
+    }
+
+    private void configureFollowNavigator(NPC npc, Player player) {
+        applyFollowParameters(npc, player, CompanionMath.followMargin(companionSettings.spacing()));
+    }
+
+    private void configureStandNavigator(NPC npc, Player player) {
+        applyFollowParameters(npc, player, standMargin());
+    }
+
+    private void applyFollowParameters(NPC npc, Player player, double margin) {
+        NavigatorParameters parameters = npc.getNavigator().getDefaultParameters();
+        double safeMargin = Math.max(margin, 0.5);
+        parameters.distanceMargin(safeMargin);
+        parameters.pathDistanceMargin(safeMargin);
+        parameters.speedModifier(
                 CompanionMath.paceModifier(player.isSprinting(), flying, settings.walkSpeed(), settings.flySpeed())
         );
-        npc.getNavigator().setPaused(false);
-        npc.getNavigator().setTarget(stand);
+        parameters.range(256f);
+        parameters.destinationTeleportMargin(-1);
+    }
+
+    private double standMargin() {
+        return Math.max(settings.arriveDistance(), 0.5);
+    }
+
+    private void lookAtPlayer(NPC npc, Player player) {
+        if (player == null || npc.getEntity() == null) {
+            return;
+        }
         npc.faceLocation(player.getEyeLocation());
+    }
+
+    private boolean followRefreshDue() {
+        int period = Math.max(1, settings.followRefreshTicks() / 5);
+        return followRefreshCounter % period == 0;
+    }
+
+    private void resetFollowMotion() {
+        followStance = null;
+        lastFollowStand = null;
+        followRefreshCounter = 0;
     }
 
     private void catchUp(NPC npc, Player player) {
@@ -697,6 +831,7 @@ public final class AvatarService {
             }
             teleportLoaded(current, dest);
             applyLook(current, player.getLocation().getYaw(), 0f);
+            resetFollowMotion();
             publish("companion_catch_up", Map.of(
                     "player", player.getName(),
                     "world", dest.getWorld().getName(),
@@ -831,7 +966,11 @@ public final class AvatarService {
         NPC npc = existingId == null ? null : CitizensAPI.getNPCRegistry().getByUniqueId(existingId);
         if (npc == null) {
             npc = CitizensAPI.getNPCRegistry().createNPC(EntityType.PLAYER, name);
+        } else if (name != null && !name.isBlank() && !name.equals(npc.getName())) {
+            npc.setName(name);
         }
+        spawnedName = AvatarNames.resolveSpawnName(name, npc.getName(), settings.defaultName());
+        persistedName = spawnedName;
         npc.getOrAddTrait(AvatarTrait.class);
         applySafety(npc);
         npcId = npc.getUniqueId();
@@ -931,7 +1070,11 @@ public final class AvatarService {
         Navigator navigator = npc.getNavigator();
         NavigatorParameters parameters = navigator.getDefaultParameters();
         parameters.stuckAction(null);
-        parameters.distanceMargin(settings.arriveDistance());
+        double margin = following && !companion && followStance != CompanionMath.FollowStance.STEP_BACK
+                ? CompanionMath.followMargin(companionSettings.spacing())
+                : standMargin();
+        parameters.distanceMargin(margin);
+        parameters.pathDistanceMargin(margin);
         parameters.range(256f);
         parameters.speedModifier((float) (fly ? settings.flySpeed() : settings.walkSpeed()));
         parameters.stationaryTicks(80);
@@ -1059,7 +1202,7 @@ public final class AvatarService {
         }
         NPC npc = npc();
         Location location = null;
-        String name = settings.defaultName();
+        String name = displayName(npc);
         int numeric = -1;
         UUID id = npcId;
         float yaw = 0f;
@@ -1067,7 +1210,13 @@ public final class AvatarService {
         if (npc != null) {
             id = npc.getUniqueId();
             numeric = npc.getId();
-            name = npc.getName();
+            if (npc.getName() != null && !npc.getName().isBlank()) {
+                name = npc.getName();
+                spawnedName = name;
+                persistedName = name;
+            } else {
+                name = displayName(npc);
+            }
             location = npc.isSpawned() && npc.getEntity() != null ? npc.getEntity().getLocation() : npc.getStoredLocation();
             if (location != null) {
                 yaw = location.getYaw();
@@ -1096,6 +1245,15 @@ public final class AvatarService {
                 System.currentTimeMillis()
         );
         saveState(state, sync);
+    }
+
+    private String displayName(NPC npc) {
+        return AvatarNames.displayName(
+                spawnedName,
+                npc == null ? null : npc.getName(),
+                persistedName,
+                settings.defaultName()
+        );
     }
 
     private String safeAvatarSpeech(String message) {
