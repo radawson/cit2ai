@@ -45,7 +45,7 @@ Console and operators with `cit2ai.admin.avatar` can run:
 
 Walk and fly stay in the current world. Use `tp` to change worlds. Long moves return a job id immediately. Poll `job` until the state is `arrived`, `blocked`, or `timed_out`.
 
-The avatar holds plugin chunk tickets around itself only while it is active. Tickets are released when the avatar is idle or despawned. Destination chunks are loaded with `getChunkAtAsync(..., false)` so the camera never generates new terrain.
+With `avatar.keep-loaded` true (the default), a spawned persisted avatar keeps plugin chunk tickets around itself even while idle, and Citizens `KEEP_CHUNK_LOADED` stays on. Tickets are released on explicit despawn or plugin disable. Set `avatar.keep-loaded` to false to restore the old rule: tickets are held only while the avatar is active and released when it is idle or despawned. Destination chunks are loaded with `getChunkAtAsync(..., false)` so the camera never generates new terrain.
 
 ## Companion mode
 
@@ -122,7 +122,7 @@ POST paths match the console actions: `/spawn`, `/despawn`, `/walk`, `/fly`, `/t
 
 Avatar UUID, name, pose, flying flag, spawned flag, companion target, and skin are stored in SQL table `cit2ai_avatar_state` (prefix configurable). SQLite is the default. MySQL uses the same table. On enable, a spawned avatar is restored if `avatar.restore-on-enable` is true, using the saved name, location, skin, and companion target. `avatar.name` is only the default when spawn omits a name. Say, tell, and `avatar_say` events use the spawned name stored with that state.
 
-The avatar stays in the world when the companion player logs out and across server restarts. If the companion target is offline, the avatar idles in place and does not keep chunk tickets beyond `avatar.chunk-ticket-radius` after the idle timeout. When that player logs back in, companion follow resumes automatically.
+The avatar stays in the world when the companion player logs out and across server restarts. If the companion target is offline, the avatar idles in place. With `avatar.keep-loaded` true, it keeps chunk tickets while idle so a chunk unload cannot silently despawn it. If Citizens still despawns it, the next tick loads the stored chunk and respawns it. When that player logs back in, companion follow resumes automatically.
 
 `/cit2ai avatar reload` (or `/cit2ai reload avatar`) despawns and respawns the avatar from saved state and applies the current config name, skin, and companion settings without a server restart. Location and companion target are kept. Use this after changing `avatar.name` or `avatar.skin` if a restart restored a stale name such as `Guide`.
 
@@ -164,7 +164,7 @@ cit2ai avatar skin clear
 cit2ai avatar despawn
 ```
 
-Confirm the PNG and JSON appear under `plugins/cit2ai/snapshots/`, chunk tickets drop after idle, and a non-op player cannot run `/cit2ai avatar`.
+Confirm the PNG and JSON appear under `plugins/cit2ai/snapshots/`, a persisted avatar stays spawned with no players online when `avatar.keep-loaded` is true, and a non-op player cannot run `/cit2ai avatar`.
 
 ## Planned follow-up
 

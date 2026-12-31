@@ -248,6 +248,11 @@ Tab completion includes subcommands and personality filenames.
 | `prompt-guard.rules.*` | see defaults | Per-category action: `block`, `strip`, or `warn` |
 | `defaults.allowed-actions` | all safe actions | Used when an NPC binding does not override actions |
 | `fallback-lines` | short stall lines | Used when Ollama is busy or unreachable |
+| `avatar.persist` | `true` | Save avatar pose and spawned flag in SQL |
+| `avatar.restore-on-enable` | `true` | Respawn a saved spawned avatar when the plugin enables |
+| `avatar.keep-loaded` | `true` | Keep a spawned persisted avatar's chunks loaded while idle |
+| `avatar.idle-seconds` | `45` | Idle timeout used when `avatar.keep-loaded` is false |
+| `avatar.chunk-ticket-radius` | `4` | Plugin chunk ticket radius around the avatar |
 
 Example MySQL settings for a shared `minecraft` database:
 
@@ -270,6 +275,8 @@ The avatar is a Citizens player-type NPC with the `cit2aiavatar` trait. It is se
 `snap` writes a PNG from the avatar eye using a server-side raycaster and also prints a BlueMap free-flight URL. Companion mode follows a chosen player across worlds, reports addressed chat and nearby hostiles as events, and keeps the same safety defaults: invulnerable, no building, no inventory, no economy.
 
 The avatar stays spawned when the companion player logs out and after a restart. Restore uses the saved name, location, skin, and companion target. If the companion is offline, the avatar idles in place and resumes following when that player returns. Players address it with `/ask` or by name in chat.
+
+`avatar.keep-loaded` defaults to `true`. While the avatar is meant to stay spawned, the plugin keeps its chunk tickets and Citizens `KEEP_CHUNK_LOADED` so an idle chunk unload cannot despawn it. If it still despawns, the next tick respawns it at the stored location. Set `avatar.keep-loaded` to `false` to release tickets after `avatar.idle-seconds` as before.
 
 `avatar.skin` defaults to `none`, which keeps a fixed skin independent of the NPC name. A player name such as `HammerHedd` fetches that account's signed Mojang profile skin and caches the texture in avatar state. `avatar.ask-radius` defaults to `32.0`; the companion target can address the avatar from anywhere.
 

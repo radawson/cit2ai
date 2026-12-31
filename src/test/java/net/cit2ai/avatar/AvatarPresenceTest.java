@@ -122,4 +122,50 @@ class AvatarPresenceTest {
         assertFalse(AvatarPresence.holdFollowTickets(AvatarPresence.CompanionMode.WAITING));
         assertTrue(AvatarPresence.holdFollowTickets(AvatarPresence.CompanionMode.FOLLOWING));
     }
+
+    @Test
+    void persistedIdleKeepsChunkTicketsWhenKeepLoaded() {
+        assertTrue(AvatarPresence.meantToStaySpawned(true, true));
+        assertTrue(AvatarPresence.holdChunkTickets(true, true, true, false));
+        assertTrue(AvatarPresence.keepCitizensChunkLoaded(true, true));
+    }
+
+    @Test
+    void explicitDespawnReleasesChunkTickets() {
+        assertFalse(AvatarPresence.meantToStaySpawned(false, true));
+        assertFalse(AvatarPresence.holdChunkTickets(false, true, true, false));
+        assertFalse(AvatarPresence.shouldRespawn(false, true, true, false, true, false));
+    }
+
+    @Test
+    void shouldBeSpawnedButIsNotRespawnsWhenKeepLoaded() {
+        assertTrue(AvatarPresence.shouldRespawn(true, true, true, false, true, false));
+        assertFalse(AvatarPresence.shouldRespawn(true, true, true, true, true, false));
+        assertFalse(AvatarPresence.shouldRespawn(true, true, false, false, true, false));
+    }
+
+    @Test
+    void keepLoadedFalseReleasesIdleTicketsAndRespawnsOnActivity() {
+        assertFalse(AvatarPresence.holdChunkTickets(true, true, false, false));
+        assertTrue(AvatarPresence.holdChunkTickets(true, true, false, true));
+        assertFalse(AvatarPresence.keepCitizensChunkLoaded(true, false));
+        assertFalse(AvatarPresence.shouldRespawn(true, true, true, false, false, false));
+        assertTrue(AvatarPresence.shouldRespawn(true, true, true, false, false, true));
+    }
+
+    @Test
+    void persistOffBehavesAsBefore() {
+        assertFalse(AvatarPresence.meantToStaySpawned(true, false));
+        assertFalse(AvatarPresence.holdChunkTickets(true, false, true, false));
+        assertTrue(AvatarPresence.holdChunkTickets(true, false, true, true));
+        assertFalse(AvatarPresence.keepCitizensChunkLoaded(false, true));
+        assertFalse(AvatarPresence.shouldRespawn(true, false, true, false, true, false));
+        assertFalse(AvatarPresence.shouldRespawn(true, false, true, false, true, true));
+    }
+
+    @Test
+    void missingNpcDoesNotRespawn() {
+        assertFalse(AvatarPresence.shouldRespawn(true, true, false, false, true, false));
+        assertFalse(AvatarPresence.shouldRespawn(true, true, false, false, true, true));
+    }
 }

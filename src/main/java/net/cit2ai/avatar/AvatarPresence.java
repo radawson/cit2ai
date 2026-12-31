@@ -3,7 +3,7 @@ package net.cit2ai.avatar;
 import java.util.UUID;
 
 /**
- * Restore, reload, and companion resume decisions that do not need Bukkit.
+ * Restore, reload, companion resume, and keep-loaded decisions that do not need Bukkit.
  * Restart restore keeps saved name, pose, skin, and companion target.
  * Reload applies current config name and skin while keeping location and companion.
  */
@@ -135,6 +135,55 @@ public final class AvatarPresence {
 
     public static boolean idleInPlace(CompanionMode mode) {
         return mode == CompanionMode.WAITING;
+    }
+
+    /**
+     * Persist plus last spawned means the avatar is meant to stay in the world.
+     * Explicit despawn clears lastSpawned.
+     */
+    public static boolean meantToStaySpawned(boolean lastSpawned, boolean persist) {
+        return lastSpawned && persist;
+    }
+
+    /**
+     * Keep plugin chunk tickets while the persisted avatar is spawned and
+     * keep-loaded is on. Otherwise tickets follow the old active/idle rule.
+     */
+    public static boolean holdChunkTickets(
+            boolean lastSpawned,
+            boolean persist,
+            boolean keepLoaded,
+            boolean active
+    ) {
+        if (meantToStaySpawned(lastSpawned, persist) && keepLoaded) {
+            return true;
+        }
+        return active;
+    }
+
+    /**
+     * Citizens KEEP_CHUNK_LOADED guard for a persisted avatar that should stay loaded.
+     */
+    public static boolean keepCitizensChunkLoaded(boolean persist, boolean keepLoaded) {
+        return persist && keepLoaded;
+    }
+
+    /**
+     * Respawn when the avatar should still be in the world, the NPC exists, and
+     * it is not spawned. keep-loaded off waits until the avatar is active again.
+     */
+    public static boolean shouldRespawn(
+            boolean lastSpawned,
+            boolean persist,
+            boolean npcExists,
+            boolean npcSpawned,
+            boolean keepLoaded,
+            boolean active
+    ) {
+        if (!meantToStaySpawned(lastSpawned, persist) || !npcExists || npcSpawned) {
+            return false;
+        }
+        return keepLoaded || active;
     }
 
     private static Plan empty() {
