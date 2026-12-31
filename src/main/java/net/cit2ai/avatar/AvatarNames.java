@@ -38,7 +38,7 @@ public final class AvatarNames {
         if (args.length >= 6 && !LocationParser.isNumber(args[args.length - 1])) {
             return args[args.length - 1];
         }
-        if (args.length < 6 && !LocationParser.isNumber(args[2])) {
+        if (args.length == 3) {
             return args[2];
         }
         return null;

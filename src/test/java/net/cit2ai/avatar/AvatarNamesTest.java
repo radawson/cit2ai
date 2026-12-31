@@ -29,6 +29,8 @@ class AvatarNamesTest {
                 new String[]{"avatar", "spawn", "world", "0", "80", "0", "Minecraft"}));
         assertEquals("Minecraft", AvatarNames.requestedCommandName(
                 new String[]{"avatar", "spawn", "Minecraft"}));
+        assertEquals("123", AvatarNames.requestedCommandName(
+                new String[]{"avatar", "spawn", "123"}));
         assertNull(AvatarNames.requestedCommandName(new String[]{"avatar", "spawn", "0", "80", "0"}));
         assertNull(AvatarNames.requestedCommandName(new String[]{"avatar", "spawn", "world", "0", "80", "0"}));
     }

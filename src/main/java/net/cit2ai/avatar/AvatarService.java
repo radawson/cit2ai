@@ -343,7 +343,6 @@ public final class AvatarService {
                 player.getLocation().getX(), player.getLocation().getY(), player.getLocation().getZ(), player.getName()));
         npc.getNavigator().setPaused(false);
         resetFollowMotion();
-        configureFollowNavigator(npc, player);
         tickFollow(npc);
         return job.summary();
     }
@@ -726,6 +725,14 @@ public final class AvatarService {
         }
         boolean entering = followStance != next;
         followStance = next;
+        if (next == CompanionMath.FollowStance.STEP_BACK) {
+            if (inDoorway(player.getLocation())) {
+                navigateToStand(npc, player, asideLocation(player), entering);
+            } else {
+                navigateToStand(npc, player, standLocation(player), entering);
+            }
+            return;
+        }
         navigateToPlayer(npc, player, entering);
     }
 
@@ -738,7 +745,7 @@ public final class AvatarService {
     }
 
     private void navigateToStand(NPC npc, Player player, Location stand, boolean force) {
-        configureFollowNavigator(npc, player);
+        configureStandNavigator(npc, player);
         CompanionMath.Point previous = lastFollowStand == null
                 ? null
                 : new CompanionMath.Point(lastFollowStand.getX(), lastFollowStand.getY(), lastFollowStand.getZ());
@@ -765,15 +772,27 @@ public final class AvatarService {
     }
 
     private void configureFollowNavigator(NPC npc, Player player) {
+        applyFollowParameters(npc, player, CompanionMath.followMargin(companionSettings.spacing()));
+    }
+
+    private void configureStandNavigator(NPC npc, Player player) {
+        applyFollowParameters(npc, player, standMargin());
+    }
+
+    private void applyFollowParameters(NPC npc, Player player, double margin) {
         NavigatorParameters parameters = npc.getNavigator().getDefaultParameters();
-        double margin = CompanionMath.followMargin(companionSettings.spacing());
-        parameters.distanceMargin(margin);
-        parameters.pathDistanceMargin(margin);
+        double safeMargin = Math.max(margin, 0.5);
+        parameters.distanceMargin(safeMargin);
+        parameters.pathDistanceMargin(safeMargin);
         parameters.speedModifier(
                 CompanionMath.paceModifier(player.isSprinting(), flying, settings.walkSpeed(), settings.flySpeed())
         );
         parameters.range(256f);
         parameters.destinationTeleportMargin(-1);
+    }
+
+    private double standMargin() {
+        return Math.max(settings.arriveDistance(), 0.5);
     }
 
     private void lookAtPlayer(NPC npc, Player player) {
@@ -1051,9 +1070,9 @@ public final class AvatarService {
         Navigator navigator = npc.getNavigator();
         NavigatorParameters parameters = navigator.getDefaultParameters();
         parameters.stuckAction(null);
-        double margin = following
+        double margin = following && !companion && followStance != CompanionMath.FollowStance.STEP_BACK
                 ? CompanionMath.followMargin(companionSettings.spacing())
-                : Math.max(settings.arriveDistance(), 0.5);
+                : standMargin();
         parameters.distanceMargin(margin);
         parameters.pathDistanceMargin(margin);
         parameters.range(256f);
