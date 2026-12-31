@@ -29,18 +29,30 @@ public final class AvatarSkinApplier {
             }
             invoke(trait, "setFetchDefaultSkin", new Class<?>[]{boolean.class}, false);
             invoke(trait, "setShouldUpdateSkins", new Class<?>[]{boolean.class}, false);
+            String currentTexture = stringValue(trait, "getTexture");
+            String currentSignature = stringValue(trait, "getSignature");
             switch (chosen.kind()) {
                 case PLAYER -> {
                     if (chosen.hasCachedTexture()) {
-                        invoke(trait, "setSkinPersistent", new Class<?>[]{String.class, String.class, String.class},
-                                chosen.playerName(), chosen.signature(), chosen.texture());
-                    } else {
+                        if (!chosen.texture().equals(currentTexture) || !chosen.signature().equals(currentSignature)) {
+                            invoke(trait, "setSkinPersistent", new Class<?>[]{String.class, String.class, String.class},
+                                    chosen.playerName(), chosen.signature(), chosen.texture());
+                        }
+                    } else if (currentTexture != null && !currentTexture.isBlank()) {
                         invoke(trait, "clearTexture", new Class<?>[]{});
                     }
                 }
-                case TEXTURE -> invoke(trait, "setSkinPersistent", new Class<?>[]{String.class, String.class, String.class},
-                        "cit2ai-avatar", chosen.signature(), chosen.texture());
-                case DEFAULT -> invoke(trait, "clearTexture", new Class<?>[]{});
+                case TEXTURE -> {
+                    if (!chosen.texture().equals(currentTexture) || !chosen.signature().equals(currentSignature)) {
+                        invoke(trait, "setSkinPersistent", new Class<?>[]{String.class, String.class, String.class},
+                                "cit2ai-avatar", chosen.signature(), chosen.texture());
+                    }
+                }
+                case DEFAULT -> {
+                    if (currentTexture != null && !currentTexture.isBlank()) {
+                        invoke(trait, "clearTexture", new Class<?>[]{});
+                    }
+                }
             }
         } catch (ReflectiveOperationException | RuntimeException ex) {
             if (logger != null) {
@@ -58,5 +70,10 @@ public final class AvatarSkinApplier {
             throws ReflectiveOperationException {
         Method target = trait.getClass().getMethod(method, types);
         target.invoke(trait, args);
+    }
+
+    private static String stringValue(Trait trait, String method) throws ReflectiveOperationException {
+        Object value = trait.getClass().getMethod(method).invoke(trait);
+        return value == null ? "" : String.valueOf(value);
     }
 }

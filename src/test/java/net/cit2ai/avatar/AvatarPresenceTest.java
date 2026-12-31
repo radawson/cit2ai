@@ -19,6 +19,7 @@ class AvatarPresenceTest {
         );
         AvatarPresence.Plan plan = AvatarPresence.restore(saved, true, true, "Guide");
         assertTrue(plan.restore());
+        assertEquals(npc, plan.npcId());
         assertEquals("Minecraft", plan.name());
         assertEquals("world", plan.world());
         assertEquals(12.5, plan.x());
@@ -78,6 +79,35 @@ class AvatarPresenceTest {
         assertEquals("HammerHedd", plan.skin().playerName());
         assertEquals(companion, plan.companionId());
         assertTrue(plan.companion());
+        assertEquals(saved.npcId(), plan.npcId());
+    }
+
+    @Test
+    void reloadDoesNotRespawnDespawnedAvatarFromStoredPose() {
+        AvatarState saved = new AvatarState(
+                UUID.randomUUID(), 2, "Guide", "world", 1, 64, 1, 0f, 0f, false, false, 2L
+        );
+        AvatarPresence.Plan plan = AvatarPresence.reload(
+                saved, null, null, null, null, null, null, false,
+                false, null, "", "Minecraft", AvatarSkin.defaults()
+        );
+        assertFalse(plan.restore());
+    }
+
+    @Test
+    void reloadKeepsLiveCompanionOffEvenIfSavedStateIsStale() {
+        UUID companion = UUID.randomUUID();
+        AvatarState saved = new AvatarState(
+                UUID.randomUUID(), 2, "Guide", "world", 1, 64, 1, 0f, 0f, false, true, 2L,
+                true, companion, "Rick", AvatarSkin.defaults()
+        );
+        AvatarPresence.Plan plan = AvatarPresence.reload(
+                saved, "world", 1.0, 64.0, 1.0, 0f, 0f, false,
+                false, null, "", "Guide", AvatarSkin.defaults()
+        );
+        assertTrue(plan.restore());
+        assertFalse(plan.companion());
+        assertEquals(null, plan.companionId());
     }
 
     @Test

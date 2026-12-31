@@ -91,10 +91,6 @@ public final class AvatarService {
         this.companionSettings = AvatarCompanionSettings.from(plugin.getConfig());
         this.abilities = new AvatarAbilities(companionSettings);
         snapshots.reload(settings);
-        NPC npc = npc();
-        if (npc != null) {
-            applySkin(npc);
-        }
     }
 
     public AvatarEventBus events() {
@@ -157,9 +153,11 @@ public final class AvatarService {
         reload(fresh);
         AvatarState saved = loadStateNow();
         NPC npc = npc();
-        Location live = npc != null && npc.isSpawned() && npc.getEntity() != null
-                ? npc.getEntity().getLocation()
-                : (npc != null ? npc.getStoredLocation() : null);
+        boolean liveSpawned = npc != null && npc.isSpawned() && npc.getEntity() != null;
+        if (!liveSpawned && (saved == null || !saved.spawned())) {
+            return "Avatar is not spawned.";
+        }
+        Location live = liveSpawned ? npc.getEntity().getLocation() : null;
         AvatarPresence.Plan plan = AvatarPresence.reload(
                 saved,
                 live == null || live.getWorld() == null ? null : live.getWorld().getName(),
@@ -1317,7 +1315,8 @@ public final class AvatarService {
             return true;
         }
         AvatarJob job = jobs.active();
-        if (job != null && !job.status().terminal()) {
+        if (job != null && !job.status().terminal()
+                && !(companionWaiting && job.kind() == AvatarJob.Kind.FOLLOW)) {
             return true;
         }
         if (npc.getNavigator().isNavigating()) {
@@ -1487,6 +1486,7 @@ public final class AvatarService {
         }
         applyingPlan = true;
         try {
+            stop(fromReload ? "reload" : "restore");
             persistedName = plan.name();
             spawnedName = plan.name();
             currentSkin = plan.skin() == null ? AvatarSkin.defaults() : plan.skin();
@@ -1500,7 +1500,7 @@ public final class AvatarService {
             if (fromReload && existing != null && existing.isSpawned()) {
                 existing.despawn(DespawnReason.PLUGIN);
             }
-            spawnAt(location, plan.name(), planRestoreId(existing), plan.flying());
+            spawnAt(location, plan.name(), restoreNpcId(plan, existing), plan.flying());
             refreshConfiguredSkin();
             if (plan.companion() && followTarget != null) {
                 Player target = Bukkit.getPlayer(followTarget);
@@ -1523,7 +1523,10 @@ public final class AvatarService {
         }
     }
 
-    private UUID planRestoreId(NPC existing) {
+    private UUID restoreNpcId(AvatarPresence.Plan plan, NPC existing) {
+        if (plan != null && plan.npcId() != null) {
+            return plan.npcId();
+        }
         if (existing != null) {
             return existing.getUniqueId();
         }
@@ -1544,6 +1547,16 @@ public final class AvatarService {
 
     private void applySkin(NPC npc) {
         AvatarSkinApplier.apply(npc, currentSkin, plugin.getLogger());
+    }
+
+    private void resumeMotionAfterSkin() {
+        if (!following || companionWaiting || followTarget == null) {
+            return;
+        }
+        Player player = Bukkit.getPlayer(followTarget);
+        if (player != null && player.isOnline()) {
+            resumeCompanion(player);
+        }
     }
 
     private void resumeCompanion(Player player) {
@@ -1598,14 +1611,18 @@ public final class AvatarService {
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     AvatarMojangSkin.Profile fetched = error == null && profile != null ? profile.orElse(null) : null;
                     AvatarSkin resolved = AvatarMojangSkin.resolve(requested, cached, fetched);
-                    if (currentSkin != null && currentSkin.kind() == AvatarSkin.Kind.PLAYER
-                            && !currentSkin.samePlayer(requested.playerName())) {
+                    if (currentSkin == null || currentSkin.kind() != AvatarSkin.Kind.PLAYER
+                            || !currentSkin.samePlayer(requested.playerName())) {
                         return;
                     }
+                    boolean textureChanged = !currentSkin.hasCachedTexture()
+                            || !currentSkin.texture().equals(resolved.texture())
+                            || !currentSkin.signature().equals(resolved.signature());
                     currentSkin = resolved;
                     NPC npc = npc();
-                    if (npc != null) {
+                    if (npc != null && textureChanged) {
                         applySkin(npc);
+                        resumeMotionAfterSkin();
                     }
                     persistSoon();
                     if ((fetched == null || !fetched.complete()) && resolved.hasCachedTexture()) {

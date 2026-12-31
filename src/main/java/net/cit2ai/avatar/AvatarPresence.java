@@ -19,6 +19,7 @@ public final class AvatarPresence {
 
     public record Plan(
             boolean restore,
+            UUID npcId,
             String name,
             String world,
             double x,
@@ -46,6 +47,7 @@ public final class AvatarPresence {
         }
         return new Plan(
                 true,
+                saved.npcId(),
                 AvatarNames.displayName(saved.name(), null, saved.name(), configDefaultName),
                 saved.world(),
                 saved.x(),
@@ -88,17 +90,13 @@ public final class AvatarPresence {
         float yaw = hasLive && liveYaw != null ? liveYaw : (saved == null ? 0f : saved.yaw());
         float pitch = hasLive && livePitch != null ? livePitch : (saved == null ? 0f : saved.pitch());
         boolean flying = hasLive ? liveFlying : saved != null && saved.flying();
-        boolean companion = liveCompanion || (saved != null && saved.companion());
-        UUID companionId = liveCompanionId != null ? liveCompanionId : (saved == null ? null : saved.companionId());
-        String companionName = notBlank(liveCompanionName)
-                ? liveCompanionName
-                : (saved == null || saved.companionName() == null ? "" : saved.companionName());
-        if (!companion) {
-            companionId = null;
-            companionName = "";
-        }
+        boolean companion = liveCompanion;
+        UUID companionId = liveCompanion ? liveCompanionId : null;
+        String companionName = liveCompanion && notBlank(liveCompanionName) ? liveCompanionName : "";
+        UUID npcId = saved == null ? null : saved.npcId();
         return new Plan(
                 true,
+                npcId,
                 AvatarNames.displayName(configName, null, saved == null ? null : saved.name(), configName),
                 world,
                 x,
@@ -140,7 +138,7 @@ public final class AvatarPresence {
     }
 
     private static Plan empty() {
-        return new Plan(false, "", "", 0, 0, 0, 0, 0, false, AvatarSkin.defaults(), false, null, "");
+        return new Plan(false, null, "", "", 0, 0, 0, 0, 0, false, AvatarSkin.defaults(), false, null, "");
     }
 
     private static boolean notBlank(String value) {
