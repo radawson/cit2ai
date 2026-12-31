@@ -1,6 +1,7 @@
 package net.cit2ai.storage;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
@@ -129,9 +130,75 @@ public final class SchemaInstaller {
                         pitch FLOAT NOT NULL,
                         flying %s,
                         spawned %s,
-                        updated_at BIGINT NOT NULL
+                        updated_at BIGINT NOT NULL,
+                        companion %s,
+                        companion_uuid VARCHAR(36) NOT NULL,
+                        companion_name VARCHAR(64) NOT NULL,
+                        skin_kind VARCHAR(16) NOT NULL,
+                        skin_name VARCHAR(64) NOT NULL,
+                        skin_texture TEXT,
+                        skin_signature TEXT
                     )
-                    """.formatted(tables.avatarState(), dialect.booleanType(), dialect.booleanType()));
+                    """.formatted(
+                    tables.avatarState(),
+                    dialect.booleanType(),
+                    dialect.booleanType(),
+                    dialect.booleanType()
+            ));
+            addAvatarStateColumns(connection, statement, dialect, tables.avatarState());
+        }
+    }
+
+    private static void addAvatarStateColumns(
+            Connection connection,
+            Statement statement,
+            SqlDialect dialect,
+            String table
+    ) throws SQLException {
+        addColumnIfMissing(connection, statement, dialect, table, "companion", dialect.booleanType() + " DEFAULT 0");
+        addColumnIfMissing(connection, statement, dialect, table, "companion_uuid", "VARCHAR(36) NOT NULL DEFAULT ''");
+        addColumnIfMissing(connection, statement, dialect, table, "companion_name", "VARCHAR(64) NOT NULL DEFAULT ''");
+        addColumnIfMissing(connection, statement, dialect, table, "skin_kind", "VARCHAR(16) NOT NULL DEFAULT 'none'");
+        addColumnIfMissing(connection, statement, dialect, table, "skin_name", "VARCHAR(64) NOT NULL DEFAULT ''");
+        addColumnIfMissing(connection, statement, dialect, table, "skin_texture", "TEXT");
+        addColumnIfMissing(connection, statement, dialect, table, "skin_signature", "TEXT");
+    }
+
+    private static void addColumnIfMissing(
+            Connection connection,
+            Statement statement,
+            SqlDialect dialect,
+            String table,
+            String column,
+            String definition
+    ) throws SQLException {
+        if (hasColumn(connection, dialect, table, column)) {
+            return;
+        }
+        statement.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+    }
+
+    private static boolean hasColumn(Connection connection, SqlDialect dialect, String table, String column)
+            throws SQLException {
+        if (dialect == SqlDialect.SQLITE) {
+            try (Statement pragma = connection.createStatement();
+                 ResultSet result = pragma.executeQuery("PRAGMA table_info(" + table + ")")) {
+                while (result.next()) {
+                    if (column.equalsIgnoreCase(result.getString("name"))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        try (ResultSet result = connection.getMetaData().getColumns(connection.getCatalog(), null, table, column)) {
+            if (result.next()) {
+                return true;
+            }
+        }
+        try (ResultSet result = connection.getMetaData().getColumns(
+                connection.getCatalog(), null, table.toLowerCase(), column.toLowerCase())) {
+            return result.next();
         }
     }
 

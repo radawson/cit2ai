@@ -17,7 +17,8 @@ import java.util.Locale;
 public final class AvatarCommand {
     public static final List<String> ACTIONS = List.of(
             "spawn", "despawn", "where", "walk", "fly", "tp", "look", "follow",
-            "companion", "say", "tell", "snap", "stop", "job", "events", "abilities", "help"
+            "companion", "say", "tell", "snap", "stop", "job", "events", "abilities",
+            "reload", "rename", "skin", "help"
     );
 
     private final Cit2AiPlugin plugin;
@@ -55,6 +56,9 @@ public final class AvatarCommand {
             case "job" -> reply(sender, plugin.avatar().jobStatus(args.length >= 3 ? args[2] : null));
             case "events" -> events(sender, args);
             case "abilities" -> reply(sender, plugin.avatar().abilities().describe());
+            case "reload" -> reply(sender, plugin.avatar().reloadAvatar());
+            case "rename" -> rename(sender, args);
+            case "skin" -> skin(sender, args);
             default -> {
                 sender.sendMessage("Unknown avatar action. Use /cit2ai avatar help.");
                 yield true;
@@ -71,6 +75,12 @@ public final class AvatarCommand {
             if (args[1].equalsIgnoreCase("companion")) {
                 names.add("off");
             }
+            Bukkit.getOnlinePlayers().forEach(player -> names.add(player.getName()));
+            return prefix(names, args[2]);
+        }
+        if (args.length == 3 && args[1].equalsIgnoreCase("skin")) {
+            List<String> names = new ArrayList<>();
+            names.add("clear");
             Bukkit.getOnlinePlayers().forEach(player -> names.add(player.getName()));
             return prefix(names, args[2]);
         }
@@ -202,6 +212,23 @@ public final class AvatarCommand {
         sender.sendMessage("/cit2ai avatar tell <player> <message>");
         sender.sendMessage("/cit2ai avatar snap [world x y z yaw pitch]");
         sender.sendMessage("/cit2ai avatar job [id] | events [afterId] | abilities");
+        sender.sendMessage("/cit2ai avatar reload | rename <name> | skin <player|clear>");
+    }
+
+    private boolean rename(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            sender.sendMessage("Usage: /cit2ai avatar rename <name>");
+            return true;
+        }
+        return reply(sender, plugin.avatar().rename(args[2]));
+    }
+
+    private boolean skin(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            sender.sendMessage("Usage: /cit2ai avatar skin <player|clear>");
+            return true;
+        }
+        return reply(sender, plugin.avatar().setSkin(args[2]));
     }
 
     private String defaultWorld(CommandSender sender) {

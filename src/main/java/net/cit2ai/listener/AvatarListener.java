@@ -17,6 +17,8 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 
 public final class AvatarListener implements Listener {
     private final Cit2AiPlugin plugin;
@@ -36,6 +38,20 @@ public final class AvatarListener implements Listener {
         }
         String message = ConversationService.plain(event.originalMessage()).trim();
         Bukkit.getScheduler().runTask(plugin, () -> plugin.avatar().onAddressedChat(player, message));
+    }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        if (plugin.avatar() != null) {
+            plugin.avatar().onCompanionJoin(event.getPlayer());
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        if (plugin.avatar() != null) {
+            plugin.avatar().onCompanionQuit(event.getPlayer());
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

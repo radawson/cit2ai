@@ -173,6 +173,14 @@ avatar:
   say-radius: 32.0
   persist: true
   restore-on-enable: true
+  # Blank or none keeps a fixed default skin that does not follow the NPC name.
+  # A player name borrows that account's signed Mojang profile skin, for example HammerHedd.
+  # Texture value and signature can be set instead:
+  # skin:
+  #   texture: ""
+  #   signature: ""
+  skin: none
+  ask-radius: 32.0
   companion:
     spacing: 3.0
     catch-up-distance: 18.0

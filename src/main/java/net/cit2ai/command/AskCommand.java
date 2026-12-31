@@ -28,6 +28,10 @@ public final class AskCommand implements CommandExecutor {
             player.sendMessage("The avatar is not here right now.");
             return true;
         }
+        if (!plugin.avatar().canAddress(player)) {
+            player.sendMessage("You are too far away to ask " + plugin.avatar().npc().getName() + ".");
+            return true;
+        }
         String message = args.length == 0 ? "" : String.join(" ", args);
         plugin.avatar().onAddressedChat(player, "/ask " + message);
         player.sendMessage("Asked " + plugin.avatar().npc().getName() + ".");

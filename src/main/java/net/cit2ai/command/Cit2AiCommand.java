@@ -51,7 +51,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             case "personalities" -> personalities(sender);
             case "attach" -> attach(sender, args);
             case "detach" -> detach(sender, args);
-            case "reload" -> reload(sender);
+            case "reload" -> reload(sender, args);
             case "list" -> list(sender);
             case "inspect" -> inspect(sender, args);
             case "memory" -> memory(sender, args);
@@ -193,7 +193,10 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
-    private boolean reload(CommandSender sender) {
+    private boolean reload(CommandSender sender, String[] args) {
+        if (args.length >= 2 && args[1].equalsIgnoreCase("avatar")) {
+            return new AvatarCommand(plugin).handle(sender, new String[]{"avatar", "reload"});
+        }
         if (!sender.hasPermission("cit2ai.admin.reload")) {
             sender.sendMessage("You cannot reload cit2ai.");
             return true;
@@ -590,6 +593,9 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 2 && sub.equals("memory")) {
             return prefix(List.of("list", "clear"), args[1]);
+        }
+        if (args.length == 2 && sub.equals("reload")) {
+            return prefix(List.of("avatar"), args[1]);
         }
         if (args.length == 2 && sub.equals("persona")) {
             return prefix(List.of("trust", "verify"), args[1]);
