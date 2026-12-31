@@ -2,6 +2,7 @@ package net.cit2ai.command;
 
 import net.cit2ai.Cit2AiPlugin;
 import net.cit2ai.avatar.AvatarEvent;
+import net.cit2ai.avatar.AvatarNames;
 import net.cit2ai.avatar.AvatarSafety;
 import net.cit2ai.avatar.LocationParser;
 import org.bukkit.Bukkit;
@@ -78,18 +79,12 @@ public final class AvatarCommand {
 
     private boolean spawn(CommandSender sender, String[] args) {
         Location location;
-        String name = plugin.avatarSettings().defaultName();
+        String name = AvatarNames.requestedCommandName(args);
         if (args.length >= 6) {
             LocationParser.Target target = LocationParser.parse(defaultWorld(sender), args, 2).orElse(null);
             location = target == null ? null : plugin.avatar().resolveLocation(target, false);
-            if (args.length >= 7 && !LocationParser.isNumber(args[args.length - 1])) {
-                name = args[args.length - 1];
-            }
         } else if (sender instanceof Player player) {
             location = player.getLocation();
-            if (args.length >= 3) {
-                name = args[2];
-            }
         } else {
             sender.sendMessage("Usage: /cit2ai avatar spawn [world] <x> <y> <z> [name]");
             return true;

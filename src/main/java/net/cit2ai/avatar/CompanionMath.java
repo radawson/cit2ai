@@ -2,9 +2,22 @@ package net.cit2ai.avatar;
 
 /**
  * Companion follow geometry: stand behind the player, catch up when far, and
- * step aside when the player is in a doorway.
+ * step aside when the player is in a doorway. Follow stance uses a spacing
+ * band with hysteresis so the avatar holds still when already at a comfortable
+ * distance.
  */
 public final class CompanionMath {
+    public static final double HOLD_BAND = 2.0;
+    public static final double HYSTERESIS = 0.75;
+    public static final double RETARGET_BLOCKS = 1.0;
+
+    public enum FollowStance {
+        HOLD,
+        STEP_BACK,
+        APPROACH,
+        CATCH_UP
+    }
+
     private CompanionMath() {
     }
 
@@ -44,7 +57,67 @@ public final class CompanionMath {
     }
 
     public static boolean tooClose(double distance, double spacing) {
-        return distance < Math.max(1.2, spacing * 0.45);
+        return distance < holdInner(spacing);
+    }
+
+    public static double holdInner(double spacing) {
+        return spacing <= 0.8 ? 3.0 : spacing;
+    }
+
+    public static double holdOuter(double spacing) {
+        return holdInner(spacing) + HOLD_BAND;
+    }
+
+    public static double followMargin(double spacing) {
+        double margin = holdInner(spacing);
+        return margin <= 0.0 ? 3.0 : margin;
+    }
+
+    public static boolean targetMoved(Point previous, Point next) {
+        if (previous == null || next == null) {
+            return true;
+        }
+        return previous.distance(next) > RETARGET_BLOCKS;
+    }
+
+    public static FollowStance followStance(
+            double distance,
+            boolean sameWorld,
+            double spacing,
+            double catchUpDistance,
+            FollowStance previous
+    ) {
+        if (shouldCatchUp(distance, sameWorld, catchUpDistance)) {
+            return FollowStance.CATCH_UP;
+        }
+        double inner = holdInner(spacing);
+        double outer = holdOuter(spacing);
+        FollowStance prior = previous == null ? FollowStance.APPROACH : previous;
+        if (prior == FollowStance.HOLD) {
+            if (distance < inner - HYSTERESIS) {
+                return FollowStance.STEP_BACK;
+            }
+            if (distance > outer + HYSTERESIS) {
+                return FollowStance.APPROACH;
+            }
+            return FollowStance.HOLD;
+        }
+        if (prior == FollowStance.STEP_BACK) {
+            if (distance >= inner && distance <= outer) {
+                return FollowStance.HOLD;
+            }
+            if (distance > outer + HYSTERESIS) {
+                return FollowStance.APPROACH;
+            }
+            return FollowStance.STEP_BACK;
+        }
+        if (distance < inner) {
+            return FollowStance.STEP_BACK;
+        }
+        if (distance <= outer) {
+            return FollowStance.HOLD;
+        }
+        return FollowStance.APPROACH;
     }
 
     public static float paceModifier(boolean sprinting, boolean flying, double walkSpeed, double flySpeed) {

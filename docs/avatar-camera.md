@@ -31,8 +31,8 @@ Console and operators with `cit2ai.admin.avatar` can run:
 | `/cit2ai avatar follow <player>` | Follow a player until `stop`. |
 | `/cit2ai avatar companion <player>` | Adventure with that player: keep pace, stay behind, catch up across worlds. |
 | `/cit2ai avatar companion off` | Leave companion mode. |
-| `/cit2ai avatar say <message>` | Speak in public chat near the avatar. |
-| `/cit2ai avatar tell <player> <message>` | Speak privately to one player. |
+| `/cit2ai avatar say <message>` | Speak in public chat near the avatar, labeled with the spawned NPC name. |
+| `/cit2ai avatar tell <player> <message>` | Speak privately to one player, labeled with the spawned NPC name. |
 | `/cit2ai avatar snap` | Render a PNG from the avatar eye. |
 | `/cit2ai avatar snap <world> <x> <y> <z> <yaw> <pitch>` | Render from an explicit camera pose. |
 | `/cit2ai avatar stop` | Cancel the current walk, fly, follow, or companion job. |
@@ -49,6 +49,8 @@ The avatar holds plugin chunk tickets around itself only while it is active. Tic
 `companion` is the in-game adventure mode. Unlike town-NPC follow, it has no 8-second or 10-block cap. The avatar:
 
 - walks behind the chosen player at `avatar.companion.spacing`
+- holds still and looks at the player while the gap stays between `spacing` and about `spacing + 2`, with hysteresis so it does not shuffle in and out of that band
+- steps back to the stand-behind point once when closer than `spacing`
 - matches pace, including sprint
 - teleports to catch up when farther than `avatar.companion.catch-up-distance` or when the player changes world or uses a portal
 - steps aside in doorways so it does not block the player
@@ -115,7 +117,7 @@ POST paths match the console actions: `/spawn`, `/despawn`, `/walk`, `/fly`, `/t
 
 ## Persistence
 
-Avatar UUID, name, pose, flying flag, and spawned flag are stored in SQL table `cit2ai_avatar_state` (prefix configurable). SQLite is the default. MySQL uses the same table. On enable, a spawned avatar is restored if `avatar.restore-on-enable` is true.
+Avatar UUID, name, pose, flying flag, and spawned flag are stored in SQL table `cit2ai_avatar_state` (prefix configurable). SQLite is the default. MySQL uses the same table. On enable, a spawned avatar is restored if `avatar.restore-on-enable` is true. `avatar.name` is only the default when spawn omits a name. Say, tell, and `avatar_say` events use the spawned name stored with that state.
 
 ## Verification
 
