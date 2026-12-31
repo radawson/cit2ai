@@ -162,4 +162,10 @@ class AvatarPresenceTest {
         assertFalse(AvatarPresence.shouldRespawn(true, false, true, false, true, false));
         assertFalse(AvatarPresence.shouldRespawn(true, false, true, false, true, true));
     }
+
+    @Test
+    void missingNpcDoesNotRespawn() {
+        assertFalse(AvatarPresence.shouldRespawn(true, true, false, false, true, false));
+        assertFalse(AvatarPresence.shouldRespawn(true, true, false, false, true, true));
+    }
 }

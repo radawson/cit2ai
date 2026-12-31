@@ -264,6 +264,7 @@ public final class AvatarService {
             if (!npcName.equals(existing.getName())) {
                 existing.setName(npcName);
             }
+            lastSpawned = true;
             applySafety(existing);
             markActive();
             ChunkLoad ready = relocate(location);
@@ -669,12 +670,7 @@ public final class AvatarService {
                 tryRespawn(npc);
                 return;
             }
-            if (ticketsHeld && !AvatarPresence.holdChunkTickets(
-                    lastSpawned,
-                    settings.persist(),
-                    settings.keepLoaded(),
-                    active
-            )) {
+            if (ticketsHeld) {
                 tickets.releaseAll();
                 ticketsHeld = false;
             }
@@ -708,7 +704,12 @@ public final class AvatarService {
 
     public void shutdown() {
         persist(lastSpawned || (npc() != null && npc().isSpawned()), true);
+        NPC npc = npc();
+        if (npc != null) {
+            npc.data().setPersistent(NPC.Metadata.KEEP_CHUNK_LOADED, false);
+        }
         tickets.releaseAll();
+        ticketsHeld = false;
         snapshots.close();
     }
 
@@ -781,7 +782,12 @@ public final class AvatarService {
         loadChunkThen(target, () -> {
             NPC current = npc();
             if (current == null || !current.isSpawned()) {
+                if (lastSpawned && settings.persist()) {
+                    return;
+                }
                 job.transition(AvatarJob.Status.FAILED, "avatar missing");
+                moveTarget = null;
+                moveChunkReady = false;
                 return;
             }
             current.getNavigator().setPaused(false);
@@ -1204,6 +1210,7 @@ public final class AvatarService {
             if (current == null) {
                 return;
             }
+            lastSpawned = true;
             teleportLoaded(current, dest);
             applySafety(current);
             applyLook(current, dest.getYaw(), dest.getPitch());
@@ -1403,11 +1410,54 @@ public final class AvatarService {
             applySafety(current);
             applySkin(current);
             applyLook(current, spawn.getYaw(), spawn.getPitch());
+            resumeMotionAfterRespawn(current);
             persistSoon();
         }, () -> {
             spawnPending = false;
             plugin.getLogger().warning("Avatar respawn chunk is not generated at " + spawn);
         }, null);
+    }
+
+    private void resumeMotionAfterRespawn(NPC npc) {
+        if (npc == null || !npc.isSpawned()) {
+            return;
+        }
+        if (following && companionWaiting) {
+            npc.getNavigator().cancelNavigation();
+            npc.getNavigator().setPaused(true);
+            return;
+        }
+        if (following && followTarget != null) {
+            Player player = Bukkit.getPlayer(followTarget);
+            if (player != null && player.isOnline()) {
+                npc.getNavigator().setPaused(false);
+                tickFollow(npc);
+                return;
+            }
+        }
+        if (moveTarget == null) {
+            return;
+        }
+        moveChunkReady = false;
+        Location dest = moveTarget.clone();
+        npc.setFlyable(flying);
+        configureNavigator(npc, flying);
+        loadChunkThen(dest, () -> {
+            NPC current = npc();
+            if (current == null || !current.isSpawned() || moveTarget == null) {
+                return;
+            }
+            current.getNavigator().setPaused(false);
+            current.getNavigator().setTarget(moveTarget);
+            moveChunkReady = true;
+        }, () -> {
+            AvatarJob job = jobs.active();
+            if (job != null) {
+                job.transition(AvatarJob.Status.BLOCKED, "destination chunk is not generated");
+            }
+            moveTarget = null;
+            moveChunkReady = false;
+        }, jobs.active());
     }
 
     private void markActive() {
