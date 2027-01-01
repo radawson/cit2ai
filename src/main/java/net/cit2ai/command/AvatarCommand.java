@@ -63,7 +63,7 @@ public final class AvatarCommand {
             case "stop" -> reply(sender, plugin.avatar().stop("command"));
             case "job" -> reply(sender, plugin.avatar().jobStatus(args.length >= 3 ? args[2] : null));
             case "events" -> events(sender, args);
-            case "abilities" -> reply(sender, plugin.avatar().abilities().describe());
+            case "abilities" -> reply(sender, plugin.avatar().abilities().describe(inventoryEnabled()));
             case "reload" -> reply(sender, plugin.avatar().reloadAvatar());
             case "rename" -> rename(sender, args);
             case "skin" -> skin(sender, args);
@@ -246,11 +246,11 @@ public final class AvatarCommand {
                 }
                 yield reply(sender, plugin.inventory().describe(null));
             }
-            case "equip" -> reply(sender, plugin.inventory().equip(
-                    player,
-                    args.length >= 3 ? args[2] : "",
-                    args.length >= 4 ? args[3] : ""
-            ));
+            case "equip" -> {
+                net.cit2ai.avatar.AvatarEquipSlots.EquipArgs parsed =
+                        net.cit2ai.avatar.AvatarEquipSlots.parseEquipArgs(args.length >= 3 ? join(args, 2) : "");
+                yield reply(sender, plugin.inventory().equip(player, parsed.query(), parsed.slot()));
+            }
             case "unequip" -> reply(sender, plugin.inventory().unequip(player, args.length >= 3 ? args[2] : ""));
             default -> true;
         };
@@ -301,6 +301,10 @@ public final class AvatarCommand {
             return end < 0 ? where.substring(6) : where.substring(6, end);
         }
         return plugin.avatarSettings().defaultWorld();
+    }
+
+    private boolean inventoryEnabled() {
+        return plugin.inventory() != null && plugin.inventory().settings().enabled();
     }
 
     private static boolean reply(CommandSender sender, String message) {

@@ -29,6 +29,18 @@ class AvatarInventoryIntentTest {
     }
 
     @Test
+    void ordinaryChatAndInvalidTakePhrasesStayUnmatched() {
+        assertFalse(AvatarInventoryIntent.parse("i want a story about the mine").matched());
+        assertFalse(AvatarInventoryIntent.parse("return to the market").matched());
+        assertFalse(AvatarInventoryIntent.parse("hold on a second").matched());
+        assertFalse(AvatarInventoryIntent.parse("here is the statue").matched());
+        assertFalse(AvatarInventoryIntent.parse("remove the torch from the wall").matched());
+        assertFalse(AvatarInventoryIntent.parse("the inventory of the blacksmith").matched());
+        assertFalse(AvatarInventoryIntent.parse("give me back !!!").matched());
+        assertFalse(AvatarInventoryIntent.parse("give me back").matched());
+    }
+
+    @Test
     void rejectsUnsafeOrUnknownModelActions() {
         assertFalse(AvatarInventoryIntent.parse("/give Steve diamond").matched());
         assertTrue(AvatarInventoryIntent.parseModel("{\"action\":\"equip\",\"item\":\"helmet\",\"slot\":\"head\"}").isPresent());

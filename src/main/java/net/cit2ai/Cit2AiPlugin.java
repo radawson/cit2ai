@@ -182,6 +182,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
                 if (shuttingDown.get() || !isEnabled()) {
                     return;
                 }
+                inventory.applyLoaded();
                 syncTraitsFromBindings();
                 avatar.restoreIfNeeded();
                 Bukkit.getScheduler().runTaskTimerAsynchronously(

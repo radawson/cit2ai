@@ -98,7 +98,9 @@ public final class AvatarRestServer {
                 return;
             }
             if (path.equals("/v1/avatar/abilities") && method.equals("GET")) {
-                write(exchange, 200, Map.of("abilities", sync(() -> plugin.avatar().abilities().describe())));
+                write(exchange, 200, Map.of("abilities", sync(() -> plugin.avatar().abilities().describe(
+                        plugin.inventory() != null && plugin.inventory().settings().enabled()
+                ))));
                 return;
             }
             if (path.equals("/v1/avatar/events") && method.equals("GET")) {

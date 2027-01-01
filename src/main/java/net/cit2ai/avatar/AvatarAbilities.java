@@ -32,8 +32,14 @@ public final class AvatarAbilities {
     }
 
     public String describe() {
+        return describe(false);
+    }
+
+    public String describe(boolean inventoryEnabled) {
+        String inventory = inventoryEnabled ? "true" : "false";
         return "fight=" + settings.fightEnabled() + " carry=" + settings.carryEnabled()
-                + " inventory=true give=true take=true equip=true"
+                + " inventory=" + inventory + " give=" + inventory + " take=" + inventory
+                + " equip=" + inventory
                 + " (disabled abilities stay unused)";
     }
 }

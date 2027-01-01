@@ -28,4 +28,19 @@ class AvatarEquipSlotsTest {
         assertEquals("OFF_HAND", AvatarEquipSlots.citizensSlot("offhand"));
         assertTrue(AvatarEquipSlots.parse("pocket").isEmpty());
     }
+
+    @Test
+    void equipArgsKeepMultiWordNames() {
+        AvatarEquipSlots.EquipArgs sword = AvatarEquipSlots.parseEquipArgs("diamond sword");
+        assertEquals("diamond sword", sword.query());
+        assertEquals("", sword.slot());
+
+        AvatarEquipSlots.EquipArgs held = AvatarEquipSlots.parseEquipArgs("diamond sword hand");
+        assertEquals("diamond sword", held.query());
+        assertEquals(AvatarEquipSlots.HAND, held.slot());
+
+        AvatarEquipSlots.EquipArgs slot = AvatarEquipSlots.parseEquipArgs("3 head");
+        assertEquals("3", slot.query());
+        assertEquals(AvatarEquipSlots.HEAD, slot.slot());
+    }
 }

@@ -267,7 +267,7 @@ Tab completion includes subcommands and personality filenames.
 | `avatar.follow.catch-up-distance` | companion value | Plain follow catch-up distance; defaults to the companion setting |
 | `avatar.follow.stall-seconds` | `4` | Seconds without follow/companion progress before a path retry, then catch-up |
 | `avatar.inventory.enabled` | `true` | Keep a persistent avatar inventory and equipment |
-| `avatar.inventory.sneak-gives-stack` | `true` | Right-click gives one item; sneak-right-click gives the stack |
+| `avatar.inventory.sneak-gives-stack` | `true` | Right-click gives one item; sneak-right-click gives the stack. When false, every give is one item |
 | `avatar.inventory.give-range` | `8.0` | Maximum distance for giving items |
 | `avatar.inventory.who-can-give` | `anyone` | `anyone`, `companion`, or `list` |
 | `avatar.inventory.give-list` | empty | Player names allowed when `who-can-give` is `list` |

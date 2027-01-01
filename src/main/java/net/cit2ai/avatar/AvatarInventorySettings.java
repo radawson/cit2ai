@@ -63,6 +63,6 @@ public final class AvatarInventorySettings {
     public boolean llmIntent() { return llmIntent; }
 
     public boolean giveWholeStack(boolean sneaking) {
-        return sneakGivesStack == sneaking;
+        return sneakGivesStack && sneaking;
     }
 }

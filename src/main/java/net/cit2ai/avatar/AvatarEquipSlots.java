@@ -38,6 +38,35 @@ public final class AvatarEquipSlots {
         return parse(raw).isPresent();
     }
 
+    public record EquipArgs(String query, String slot) {
+    }
+
+    /**
+     * Splits {@code /equip} arguments so multi-word item names stay intact.
+     * A trailing equipment slot is optional: {@code diamond sword hand}.
+     */
+    public static EquipArgs parseEquipArgs(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return new EquipArgs("", "");
+        }
+        String text = raw.trim();
+        String[] parts = text.split("\\s+");
+        if (parts.length >= 2) {
+            Optional<String> slot = parse(parts[parts.length - 1]);
+            if (slot.isPresent()) {
+                StringBuilder query = new StringBuilder();
+                for (int i = 0; i < parts.length - 1; i++) {
+                    if (i > 0) {
+                        query.append(' ');
+                    }
+                    query.append(parts[i]);
+                }
+                return new EquipArgs(query.toString(), slot.get());
+            }
+        }
+        return new EquipArgs(text, "");
+    }
+
     public static String autoSlot(String materialName) {
         String name = materialName == null ? "" : materialName.trim().toUpperCase(Locale.ROOT);
         if (name.isEmpty() || name.equals("AIR")) {

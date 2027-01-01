@@ -46,11 +46,12 @@ public final class AvatarInventoryIntent {
     );
     private static final Pattern INVENTORY = Pattern.compile(
             "\\b(what are you carrying|what(?:'s| is) in your inventory|show (?:me )?(?:your )?inventory|"
-                    + "what do you have|your inventory|inventory)\\b",
+                    + "what do you have|check (?:your )?inventory|your inventory)\\b",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern TAKE = Pattern.compile(
-            "\\b(?:give me back|give back|return|hand back|i want)\\b(?:\\s+(?:the|my|your))?\\s*(.*)$",
+            "\\b(?:give me back|give back|hand back|hand me back|return (?:the|my|your))\\b"
+                    + "(?:\\s+(?:the|my|your))?\\s*(.*)$",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern TAKE_ALL = Pattern.compile(
@@ -58,19 +59,24 @@ public final class AvatarInventoryIntent {
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern UNEQUIP = Pattern.compile(
-            "\\b(?:unequip|take off|remove)\\b(?:\\s+(?:the|your))?\\s*(.*)$",
+            "\\b(?:unequip|take off)\\b(?:\\s+(?:the|your))?\\s*(.*)$",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern EQUIP = Pattern.compile(
-            "\\b(?:wear|put on|equip|wield|hold)\\b(?:\\s+(?:this|the|your|my))?\\s*(.*)$",
+            "\\b(?:wear|put on|equip|wield)\\b(?:\\s+(?:this|the|your|my))?\\s*(.*)$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern HOLD = Pattern.compile(
+            "\\bhold\\s+(?:this|the|your|my)\\b\\s*(.*)$",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern GIVE = Pattern.compile(
-            "\\b(?:take this|have this|here(?:'s| is)|i give you|please take)\\b",
+            "\\b(?:take this|have this|please take|i give you)\\b",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern LOOKS_LIKE = Pattern.compile(
-            "\\b(wear|wield|hold|equip|unequip|inventory|carrying|give me back|take this|put on|take off)\\b",
+            "\\b(wear|wield|equip|unequip|carrying|give me back|take this|put on|take off|"
+                    + "hold (?:this|the|your|my)|your inventory)\\b",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -91,22 +97,30 @@ public final class AvatarInventoryIntent {
         Matcher take = TAKE.matcher(text);
         if (take.find()) {
             String item = cleanItem(take.group(1));
-            return new Intent(Action.TAKE, item.isBlank() ? "all" : item, "", false);
+            if (item.isBlank()) {
+                return Intent.none();
+            }
+            return new Intent(Action.TAKE, item, "", false);
         }
         Matcher unequip = UNEQUIP.matcher(text);
         if (unequip.find()) {
             String rest = cleanItem(unequip.group(1));
             String slot = slotFromPhrase(rest);
+            if (rest.isBlank() && slot.isBlank()) {
+                return Intent.none();
+            }
             return new Intent(Action.UNEQUIP, rest, slot, rest.isBlank() || rest.equals("this"));
         }
         Matcher equip = EQUIP.matcher(text);
-        if (equip.find()) {
-            String rest = cleanItem(equip.group(1));
+        Matcher hold = HOLD.matcher(text);
+        boolean holding = hold.find();
+        if (equip.find() || holding) {
+            String rest = cleanItem(holding ? hold.group(1) : equip.group(1));
             boolean held = rest.isBlank() || rest.equals("this") || rest.startsWith("this ")
                     || text.toLowerCase(Locale.ROOT).contains(" this");
             String item = rest.replaceFirst("^this\\s*", "").trim();
             String slot = slotFromPhrase(text + " " + rest);
-            if (text.toLowerCase(Locale.ROOT).contains("hold") || text.toLowerCase(Locale.ROOT).contains("wield")) {
+            if (holding || text.toLowerCase(Locale.ROOT).contains("wield")) {
                 slot = slot.isBlank() ? AvatarEquipSlots.HAND : slot;
             }
             if (text.toLowerCase(Locale.ROOT).contains("wear") || text.toLowerCase(Locale.ROOT).contains("put on")) {

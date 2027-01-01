@@ -203,6 +203,7 @@ avatar:
   inventory:
     enabled: true
     # Right-click gives one item. Sneak-right-click gives the whole stack.
+    # When false, every give is one item.
     sneak-gives-stack: true
     give-range: 8.0
     # anyone, companion, or list

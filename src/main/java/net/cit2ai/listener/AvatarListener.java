@@ -17,8 +17,10 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCreativeEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -125,6 +127,14 @@ public final class AvatarListener implements Listener {
     public void onInventoryDrag(InventoryDragEvent event) {
         if (plugin.inventory() != null && plugin.inventory().isInventoryView(event.getView().getTopInventory())) {
             event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onInventoryCreative(InventoryCreativeEvent event) {
+        if (plugin.inventory() != null && plugin.inventory().isInventoryView(event.getView().getTopInventory())) {
+            event.setCancelled(true);
+            event.setCursor(ItemStack.empty());
         }
     }
 
