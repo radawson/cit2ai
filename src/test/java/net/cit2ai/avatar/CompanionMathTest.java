@@ -27,6 +27,21 @@ class CompanionMathTest {
     }
 
     @Test
+    void plainFollowCatchUpWhenTargetIsFar() {
+        double catchUp = CompanionMath.followCatchUpDistance(18.0, 18.0);
+        assertEquals(
+                CompanionMath.FollowStance.CATCH_UP,
+                CompanionMath.followStance(55.0, true, 3.0, catchUp, CompanionMath.FollowStance.APPROACH)
+        );
+        assertEquals(
+                CompanionMath.FollowStance.APPROACH,
+                CompanionMath.followStance(12.0, true, 3.0, catchUp, null)
+        );
+        assertEquals(18.0, CompanionMath.followCatchUpDistance(0.0, 18.0), 1.0e-9);
+        assertEquals(24.0, CompanionMath.followCatchUpDistance(24.0, 18.0), 1.0e-9);
+    }
+
+    @Test
     void holdBandKeepsSpacingWithoutChasing() {
         assertEquals(3.0, CompanionMath.holdInner(3.0), 1.0e-9);
         assertEquals(5.0, CompanionMath.holdOuter(3.0), 1.0e-9);

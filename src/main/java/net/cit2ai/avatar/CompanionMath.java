@@ -56,6 +56,20 @@ public final class CompanionMath {
         return !sameWorld || distance >= catchUpDistance;
     }
 
+    /**
+     * Catch-up distance used by plain follow. A missing or non-positive follow
+     * value falls back to the companion setting so both modes recover the same way.
+     */
+    public static double followCatchUpDistance(double followCatchUpDistance, double companionCatchUpDistance) {
+        if (followCatchUpDistance > 0.0 && Double.isFinite(followCatchUpDistance)) {
+            return followCatchUpDistance;
+        }
+        if (companionCatchUpDistance > 0.0 && Double.isFinite(companionCatchUpDistance)) {
+            return companionCatchUpDistance;
+        }
+        return 18.0;
+    }
+
     public static boolean tooClose(double distance, double spacing) {
         return distance < holdInner(spacing);
     }

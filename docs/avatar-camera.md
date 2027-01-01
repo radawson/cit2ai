@@ -22,13 +22,13 @@ Console and operators with `cit2ai.admin.avatar` can run:
 | --- | --- |
 | `/cit2ai avatar spawn [world] <x> <y> <z> [name]` | Spawn or move the avatar. A player can omit coordinates to spawn at their feet. |
 | `/cit2ai avatar despawn` | Despawn the avatar and release chunk tickets. |
-| `/cit2ai avatar where` | Print world, eye position, yaw, and pitch. |
+| `/cit2ai avatar where` | Print world, eye position, yaw, pitch, and the current follow or companion target. |
 | `/cit2ai avatar walk [world] <x> <y> <z>` | Walk with the Citizens navigator. Returns a job id. |
 | `/cit2ai avatar fly [world] <x> <y> <z>` | Fly with the Citizens flying navigator. Returns a job id. |
 | `/cit2ai avatar tp [world] <x> <y> <z> [yaw] [pitch]` | Load the destination chunk, then teleport or respawn. Works across worlds. |
 | `/cit2ai avatar look <x> <y> <z>` | Look at a point. |
 | `/cit2ai avatar look <yaw> <pitch>` | Set yaw and pitch. |
-| `/cit2ai avatar follow <player>` | Follow a player until `stop`. |
+| `/cit2ai avatar follow <player>` | Follow a player until `stop`. Catch up when farther than `avatar.follow.catch-up-distance`. |
 | `/cit2ai avatar companion <player>` | Adventure with that player: keep pace, stay behind, catch up across worlds. |
 | `/cit2ai avatar companion off` | Leave companion mode. |
 | `/cit2ai avatar say <message>` | Speak in public chat near the avatar, labeled with the spawned NPC name. |
@@ -47,7 +47,9 @@ Walk and fly stay in the current world. Use `tp` to change worlds. Long moves re
 
 With `avatar.keep-loaded` true (the default), a spawned persisted avatar keeps plugin chunk tickets around itself even while idle, and Citizens `KEEP_CHUNK_LOADED` stays on. Tickets are released on explicit despawn or plugin disable. Set `avatar.keep-loaded` to false to restore the old rule: tickets are held only while the avatar is active and released when it is idle or despawned. Destination chunks are loaded with `getChunkAtAsync(..., false)` so the camera never generates new terrain.
 
-## Companion mode
+## Follow and companion mode
+
+`follow` walks after the chosen player until `stop`. It uses `avatar.companion.spacing` as the hold distance and teleports to catch up when farther than `avatar.follow.catch-up-distance`. If that key is omitted, follow uses `avatar.companion.catch-up-distance`. Catch-up loads the destination chunk and stands near the player with the same safe-spot logic companion mode uses.
 
 `companion` is the in-game adventure mode. Unlike town-NPC follow, it has no 8-second or 10-block cap. The avatar:
 
@@ -59,6 +61,8 @@ With `avatar.keep-loaded` true (the default), a spawned persisted avatar keeps p
 - steps aside in doorways so it does not block the player
 - stays invulnerable and still cannot break, place, open inventories, pick up items, or use economy
 
+Both `follow` and `companion` watch for a stalled navigator. If the avatar makes no meaningful progress toward the target for `avatar.follow.stall-seconds` (default 4), or the path fails while still far away, it retries once with a fresh path and then catch-up teleports. That recovery logs one console line and publishes a `follow_stuck` event. Starting follow or companion for another player cancels the previous job, clears stance and navigation, and `where` / `job` report the new target.
+
 Players talk to the avatar with `/ask <message>` or by addressing it in normal chat, for example `Minecraft, what is that statue?` or `@Minecraft`. Name matching is case-insensitive. Addressed chat works whether companion mode is on or off. The companion target can address the avatar from anywhere; other players must be within `avatar.ask-radius`. Those messages are stored as `player_chat` events for the external assistant. `/say` is a server broadcast command and is not captured. The plugin does not send town-NPC Ollama traffic for avatar chat.
 
 Assistant events, polled with `/cit2ai avatar events` or `GET /v1/avatar/events?after=`:
@@ -68,6 +72,7 @@ Assistant events, polled with `/cit2ai avatar events` or `GET /v1/avatar/events?
 - `companion_location` — companion player moved, at a low rate
 - `companion_world` — companion player changed world
 - `companion_catch_up` — avatar teleported to catch up
+- `follow_stuck` — follow or companion navigation stalled and the avatar caught up
 - `nearby_hostile` — hostile mobs near the companion player, scanned every `hostile-scan-ticks`
 - `avatar_say` — the avatar spoke
 
