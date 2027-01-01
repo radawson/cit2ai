@@ -118,6 +118,11 @@ public final class AvatarInventoryService {
             for (Map.Entry<String, ItemStack> entry : equipment.entrySet()) {
                 gear.set(citizensSlot(entry.getKey()), cloneOrNull(entry.getValue()));
             }
+            // Citizens copies HAND into player inventory slot 0. When nothing is
+            // equipped in the hand, put storage slot 0 back after that mirror write.
+            if (isEmpty(equipment.get(AvatarEquipSlots.HAND))) {
+                inventory.setItem(0, cloneOrNull(storage[0]));
+            }
             applied = true;
         }
     }
@@ -127,8 +132,11 @@ public final class AvatarInventoryService {
             if (npc == null || !applied) {
                 return;
             }
+            ItemStack previousSlotZero = cloneOrNull(storage[0]);
+            ItemStack previousHand = cloneOrNull(equipment.get(AvatarEquipSlots.HAND));
+            ItemStack[] contents = null;
             if (npc.hasTrait(Inventory.class)) {
-                ItemStack[] contents = npc.getOrAddTrait(Inventory.class).getContents();
+                contents = npc.getOrAddTrait(Inventory.class).getContents();
                 if (contents != null) {
                     for (int i = 0; i < AvatarInventoryCapacity.STORAGE_SLOTS; i++) {
                         storage[i] = i < contents.length ? cloneOrNull(contents[i]) : null;
@@ -139,6 +147,14 @@ public final class AvatarInventoryService {
                 Equipment gear = npc.getOrAddTrait(Equipment.class);
                 for (String slot : equipment.keySet()) {
                     equipment.put(slot, cloneOrNull(gear.get(citizensSlot(slot))));
+                }
+            }
+            ItemStack capturedHand = equipment.get(AvatarEquipSlots.HAND);
+            ItemStack capturedZero = contents != null && contents.length > 0 ? contents[0] : null;
+            if (!isEmpty(capturedHand) && similar(capturedZero, capturedHand)) {
+                storage[0] = previousSlotZero;
+                if (isEmpty(previousHand)) {
+                    equipment.put(AvatarEquipSlots.HAND, null);
                 }
             }
             applied = false;
@@ -368,7 +384,7 @@ public final class AvatarInventoryService {
             String slot = AvatarEquipSlots.parse(requestedSlot).orElseGet(() -> autoSlot(item));
             ItemStack previous = equipment.get(slot);
             if (!isEmpty(previous) && !insert(previous)) {
-                insert(item);
+                restore(found);
                 return "Avatar inventory is full, so the current " + slot + " item cannot be stored.";
             }
             equipment.put(slot, item);
@@ -475,7 +491,7 @@ public final class AvatarInventoryService {
         String result = switch (intent.action()) {
             case INVENTORY -> describe(player);
             case GIVE -> giveHeld(player, player.isSneaking());
-            case TAKE -> take(player, intent.item());
+            case TAKE -> take(player, intent.item().isBlank() ? intent.slot() : intent.item());
             case EQUIP -> equipFromChat(player, intent);
             case UNEQUIP -> unequip(player, intent.slot().isBlank() ? intent.item() : intent.slot());
             case NONE -> "";
@@ -487,6 +503,9 @@ public final class AvatarInventoryService {
 
     private String equipFromChat(Player player, AvatarInventoryIntent.Intent intent) {
         String query = intent.item();
+        if (intent.heldItem() && !canEquip(player)) {
+            return "You cannot change the avatar's equipment.";
+        }
         if (intent.heldItem()) {
             String given = giveHeld(player, player.isSneaking());
             if (!given.startsWith("Gave ")) {
@@ -598,7 +617,7 @@ public final class AvatarInventoryService {
             if (remove) {
                 storage[slot] = null;
             }
-            return Lookup.found(item);
+            return Lookup.found(item, slot, null);
         }
         int best = AvatarItemQuery.NONE;
         int count = 0;
@@ -646,16 +665,36 @@ public final class AvatarInventoryService {
             if (remove) {
                 storage[bestIndex] = null;
             }
-            return Lookup.found(item);
+            return Lookup.found(item, bestIndex, null);
         }
         if (bestEquip != null) {
             ItemStack item = equipment.get(bestEquip);
             if (remove) {
                 equipment.put(bestEquip, null);
             }
-            return Lookup.found(item);
+            return Lookup.found(item, -1, bestEquip);
         }
         return Lookup.missing();
+    }
+
+    private void restore(Lookup found) {
+        if (found == null || isEmpty(found.item)) {
+            return;
+        }
+        if (found.storageSlot >= 0) {
+            storage[found.storageSlot] = found.item;
+            return;
+        }
+        if (found.equipSlot != null) {
+            equipment.put(found.equipSlot, found.item);
+        }
+    }
+
+    private static boolean similar(ItemStack left, ItemStack right) {
+        if (isEmpty(left) || isEmpty(right)) {
+            return false;
+        }
+        return left.isSimilar(right) && left.getAmount() == right.getAmount();
     }
 
     private static int rankOf(ItemStack item, String query) {
@@ -930,22 +969,26 @@ public final class AvatarInventoryService {
     private static final class Lookup {
         private final ItemStack item;
         private final boolean ambiguous;
+        private final int storageSlot;
+        private final String equipSlot;
 
-        private Lookup(ItemStack item, boolean ambiguous) {
+        private Lookup(ItemStack item, boolean ambiguous, int storageSlot, String equipSlot) {
             this.item = item;
             this.ambiguous = ambiguous;
+            this.storageSlot = storageSlot;
+            this.equipSlot = equipSlot;
         }
 
-        private static Lookup found(ItemStack item) {
-            return new Lookup(item, false);
+        private static Lookup found(ItemStack item, int storageSlot, String equipSlot) {
+            return new Lookup(item, false, storageSlot, equipSlot);
         }
 
         private static Lookup missing() {
-            return new Lookup(null, false);
+            return new Lookup(null, false, -1, null);
         }
 
         private static Lookup ambiguous() {
-            return new Lookup(null, true);
+            return new Lookup(null, true, -1, null);
         }
     }
 }

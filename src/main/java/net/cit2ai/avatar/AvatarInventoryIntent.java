@@ -166,7 +166,7 @@ public final class AvatarInventoryIntent {
                 return Optional.of(Intent.none());
             }
             return Optional.of(new Intent(action, item, slot, held && action != Action.INVENTORY));
-        } catch (JsonSyntaxException | IllegalArgumentException ex) {
+        } catch (JsonSyntaxException | IllegalArgumentException | UnsupportedOperationException | IllegalStateException ex) {
             return Optional.empty();
         }
     }
@@ -228,6 +228,9 @@ public final class AvatarInventoryIntent {
             return "";
         }
         String text = raw.trim().replaceAll("[.!?]+$", "").trim();
+        text = text.replace(',', ' ').replace(';', ' ').replace(':', ' ');
+        text = text.replaceAll("\\s+", " ").trim();
+        text = text.replaceFirst("(?i)\\s+please$", "").trim();
         text = text.replaceFirst("^(the|your|my|this)\\s+", "");
         return sanitizeArg(text);
     }
@@ -247,7 +250,14 @@ public final class AvatarInventoryIntent {
     }
 
     private static String stringField(JsonObject object, String key) {
-        return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : "";
+        if (!object.has(key) || object.get(key).isJsonNull()) {
+            return "";
+        }
+        JsonElement value = object.get(key);
+        if (!value.isJsonPrimitive()) {
+            throw new IllegalArgumentException("Inventory model field must be a string");
+        }
+        return value.getAsString();
     }
 
     private static String stripFence(String raw) {

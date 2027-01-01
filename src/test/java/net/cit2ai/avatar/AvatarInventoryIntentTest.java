@@ -26,6 +26,10 @@ class AvatarInventoryIntentTest {
         AvatarInventoryIntent.Intent back = AvatarInventoryIntent.parse("give me back the bread");
         assertEquals(AvatarInventoryIntent.Action.TAKE, back.action());
         assertEquals("bread", back.item());
+
+        AvatarInventoryIntent.Intent polite = AvatarInventoryIntent.parse("give me back the bread, please");
+        assertEquals(AvatarInventoryIntent.Action.TAKE, polite.action());
+        assertEquals("bread", polite.item());
     }
 
     @Test
@@ -50,5 +54,8 @@ class AvatarInventoryIntentTest {
                 AvatarInventoryIntent.Action.NONE,
                 AvatarInventoryIntent.parseModel("{\"action\":\"none\"}").orElseThrow().action()
         );
+        assertTrue(AvatarInventoryIntent.parseModel("{\"action\":{}}").isEmpty());
+        assertTrue(AvatarInventoryIntent.parseModel("{\"action\":\"take\",\"slot\":\"4\"}").isPresent());
+        assertEquals("4", AvatarInventoryIntent.parseModel("{\"action\":\"take\",\"slot\":\"4\"}").orElseThrow().slot());
     }
 }
