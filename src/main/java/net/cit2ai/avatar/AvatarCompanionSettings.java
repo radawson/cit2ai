@@ -67,7 +67,8 @@ public final class AvatarCompanionSettings {
     public static AvatarCompanionSettings from(FileConfiguration config) {
         double spacing = config.getDouble("avatar.companion.spacing", 3.0);
         double catchUpDistance = config.getDouble("avatar.companion.catch-up-distance", 18.0);
-        double followCatchUp = config.contains("avatar.follow.catch-up-distance")
+        // Ignore jar defaults so an omitted key follows avatar.companion.catch-up-distance.
+        double followCatchUp = config.contains("avatar.follow.catch-up-distance", true)
                 ? config.getDouble("avatar.follow.catch-up-distance", catchUpDistance)
                 : catchUpDistance;
         return new AvatarCompanionSettings(

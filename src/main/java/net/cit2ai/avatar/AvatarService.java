@@ -460,7 +460,7 @@ public final class AvatarService {
         if (!companion && !following) {
             return "Companion mode is already off.";
         }
-        String player = companionPlayerName();
+        String player = followPlayerName();
         stop("companion off");
         companionName = "";
         companionWaiting = false;
@@ -618,6 +618,14 @@ public final class AvatarService {
         lastCompanionWorld = world;
         lastCompanionLocation = player.getLocation().clone();
         NPC npc = requireSpawned();
+        if (!worldGuard.allowed(player.getLocation())) {
+            stop("WorldGuard");
+            AvatarJob job = jobs.active();
+            if (job != null) {
+                job.transition(AvatarJob.Status.BLOCKED, "WorldGuard");
+            }
+            return;
+        }
         publish("companion_world", Map.of(
                 "player", player.getName(),
                 "world", world,
@@ -1082,6 +1090,9 @@ public final class AvatarService {
             retryFollowPath(npc, player);
             return;
         }
+        if (!catchUp(npc, player)) {
+            return;
+        }
         plugin.getLogger().info("[avatar] follow stuck player=" + player.getName()
                 + " distance=" + format(distance) + "; catching up");
         publish("follow_stuck", Map.of(
@@ -1091,7 +1102,6 @@ public final class AvatarService {
                 "distance", format(distance)
         ));
         stallWatch.reset();
-        catchUp(npc, player);
     }
 
     private void retryFollowPath(NPC npc, Player player) {
@@ -1108,13 +1118,16 @@ public final class AvatarService {
         navigateToPlayer(npc, player, true);
     }
 
-    private void catchUp(NPC npc, Player player) {
+    private boolean catchUp(NPC npc, Player player) {
         if (catchUpPending || System.currentTimeMillis() < catchUpRetryAfterMs) {
-            return;
+            return false;
+        }
+        if (!worldGuard.allowed(player.getLocation())) {
+            return false;
         }
         Location dest = standLocation(player);
         if (!worldGuard.allowed(dest)) {
-            return;
+            return false;
         }
         catchUpPending = true;
         holdTickets(dest);
@@ -1138,6 +1151,7 @@ public final class AvatarService {
             catchUpPending = false;
             catchUpRetryAfterMs = System.currentTimeMillis() + 2000L;
         }, jobs.active());
+        return true;
     }
 
     private Location standLocation(Player player) {
