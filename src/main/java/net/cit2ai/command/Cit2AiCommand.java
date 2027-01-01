@@ -45,6 +45,11 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         String sub = args[0].toLowerCase(Locale.ROOT);
+        if (!sub.equals("avatar") && !sender.hasPermission("cit2ai.admin")
+                && !hasAnyAdminChild(sender)) {
+            sender.sendMessage("You cannot use that cit2ai command.");
+            return true;
+        }
         return switch (sub) {
             case "create" -> create(sender, args);
             case "assign", "personality" -> assign(sender, args);
@@ -427,6 +432,8 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage("/cit2ai memory clear player <player>");
         sender.sendMessage("/cit2ai memory clear npc <npc>");
         sender.sendMessage("/cit2ai avatar help");
+        sender.sendMessage("/cit2ai avatar give | take <item|slot|all> | inventory");
+        sender.sendMessage("/cit2ai avatar equip <item|slot> [slot] | unequip <slot>");
         sender.sendMessage("/cit2ai delaymsg [npc]");
         sender.sendMessage("/cit2ai delaymsg <npc> <message>");
         sender.sendMessage("/cit2ai delaymsg <npc> add [considering|thinking|fallback] <message>");
@@ -551,6 +558,17 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             return plugin.conversations().findNearby(player);
         }
         return null;
+    }
+
+    private static boolean hasAnyAdminChild(CommandSender sender) {
+        return sender.hasPermission("cit2ai.admin.create")
+                || sender.hasPermission("cit2ai.admin.assign")
+                || sender.hasPermission("cit2ai.admin.reload")
+                || sender.hasPermission("cit2ai.admin.memory")
+                || sender.hasPermission("cit2ai.admin.inspect")
+                || sender.hasPermission("cit2ai.admin.avatar")
+                || sender.hasPermission("cit2ai.admin.trust")
+                || sender.hasPermission("cit2ai.admin.notify");
     }
 
     private static UUID parseUuid(String raw) {

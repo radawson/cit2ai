@@ -200,6 +200,19 @@ avatar:
   abilities:
     fight: false
     carry: false
+  inventory:
+    enabled: true
+    # Right-click gives one item. Sneak-right-click gives the whole stack.
+    # When false, every give is one item.
+    sneak-gives-stack: true
+    give-range: 8.0
+    # anyone, companion, or list
+    who-can-give: anyone
+    give-list: []
+    gui: true
+    # If chat looks like an inventory request but keywords miss, ask the local
+    # model to choose only among inventory, give, take, equip, unequip, or none.
+    llm-intent: true
   rest:
     enabled: false
     bind: "127.0.0.1"

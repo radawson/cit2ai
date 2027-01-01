@@ -156,6 +156,11 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai memory clear npc <npc>` | Clear one NPC's memories |
 | `/cit2ai status` | Show Ollama reachability, queue state, and loaded personalities |
 | `/cit2ai avatar ...` | Spawn, move, and photograph with the assistant avatar |
+| `/cit2ai avatar give` | Give the held item to the avatar. Right-clicking the avatar while holding an item also works. |
+| `/cit2ai avatar take <item\|slot\|all>` | Return items from the avatar inventory |
+| `/cit2ai avatar inventory` | List the avatar inventory, or open a read-only view |
+| `/cit2ai avatar equip <item name\|slot> [hand\|offhand\|head\|chest\|legs\|feet]` | Wear or hold an item from the avatar inventory |
+| `/cit2ai avatar unequip <slot>` | Return worn or held equipment to the avatar inventory |
 | `/ask [message]` | Address a message to the assistant avatar. Normal chat such as `Minecraft, ...` or `@Minecraft` also works. |
 | `/cit2ai delaymsg [npc]` | Show NPC, personality, and resolved delay messages |
 | `/cit2ai delaymsg <npc> <message>` | Set the NPC considering override |
@@ -180,7 +185,12 @@ Tab completion includes subcommands and personality filenames.
 | `cit2ai.admin.memory` | op | Inspect or clear memories |
 | `cit2ai.admin.inspect` | op | List NPCs, inspect state, and list personalities |
 | `cit2ai.admin.avatar` | op | Control the assistant avatar and camera |
+| `cit2ai.use` | true | Use player-facing cit2ai commands such as avatar inventory |
 | `cit2ai.avatar.ask` | true | Address chat or `/ask` to the avatar |
+| `cit2ai.avatar.give` | true | Give held items to the avatar |
+| `cit2ai.avatar.take` | false | Take items back from the avatar. The companion player can take without this node |
+| `cit2ai.avatar.inventory` | true | View the avatar inventory |
+| `cit2ai.avatar.equip` | true | Ask the avatar to wear or hold items from its inventory |
 | `cit2ai.admin.trust` | op | Trust personality file hashes |
 | `cit2ai.admin.notify` | op | Receive alerts when a personality is refused or its hash changes |
 
@@ -256,6 +266,13 @@ Tab completion includes subcommands and personality filenames.
 | `avatar.companion.catch-up-distance` | `18.0` | Companion teleports to catch up when farther than this |
 | `avatar.follow.catch-up-distance` | companion value | Plain follow catch-up distance; defaults to the companion setting |
 | `avatar.follow.stall-seconds` | `4` | Seconds without follow/companion progress before a path retry, then catch-up |
+| `avatar.inventory.enabled` | `true` | Keep a persistent avatar inventory and equipment |
+| `avatar.inventory.sneak-gives-stack` | `true` | Right-click gives one item; sneak-right-click gives the stack. When false, every give is one item |
+| `avatar.inventory.give-range` | `8.0` | Maximum distance for giving items |
+| `avatar.inventory.who-can-give` | `anyone` | `anyone`, `companion`, or `list` |
+| `avatar.inventory.give-list` | empty | Player names allowed when `who-can-give` is `list` |
+| `avatar.inventory.gui` | `true` | Open a read-only inventory view for players |
+| `avatar.inventory.llm-intent` | `true` | If keywords miss, let the local model choose only a fixed inventory action |
 
 Example MySQL settings for a shared `minecraft` database:
 
@@ -275,9 +292,9 @@ database:
 
 The avatar is a Citizens player-type NPC with the `cit2aiavatar` trait. It is separate from town conversation NPCs. Console commands such as `/cit2ai avatar spawn`, `walk`, `fly`, `tp`, `look`, `snap`, and `companion` are meant to be driven over SSH. A localhost REST API can do the same work when `avatar.rest.enabled` is true.
 
-`snap` writes a PNG from the avatar eye using a server-side raycaster and also prints a BlueMap free-flight URL. `/cit2ai avatar follow <player>` walks after that player and uses the same catch-up teleport as companion mode when the target is farther than `avatar.follow.catch-up-distance` (the companion value when unset). Companion mode follows a chosen player across worlds, reports addressed chat and nearby hostiles as events, and keeps the same safety defaults: invulnerable, no building, no inventory, no economy. If follow or companion navigation stalls, the avatar retries the path once, then catches up, and records a `follow_stuck` event. Starting follow or companion for a new player replaces the previous target.
+`snap` writes a PNG from the avatar eye using a server-side raycaster and also prints a BlueMap free-flight URL. `/cit2ai avatar follow <player>` walks after that player and uses the same catch-up teleport as companion mode when the target is farther than `avatar.follow.catch-up-distance` (the companion value when unset). Companion mode follows a chosen player across worlds, reports addressed chat and nearby hostiles as events, and keeps the same safety defaults: invulnerable, no building, no pickup, no economy. If follow or companion navigation stalls, the avatar retries the path once, then catches up, and records a `follow_stuck` event. Starting follow or companion for a new player replaces the previous target. Players can give items into the avatar's stored inventory and ask it to wear or hold them.
 
-The avatar stays spawned when the companion player logs out and after a restart. Restore uses the saved name, location, skin, and companion target. If the companion is offline, the avatar idles in place and resumes following when that player returns. Players address it with `/ask` or by name in chat.
+The avatar stays spawned when the companion player logs out and after a restart. Restore uses the saved name, location, skin, companion target, and inventory. If the companion is offline, the avatar idles in place and resumes following when that player returns. Players address it with `/ask` or by name in chat. Phrases such as `wear this helmet`, `hold the sword`, `what are you carrying?`, and `give me back the bread` are handled as inventory actions. Contents stay stored if the avatar despawns; they are not dropped on the ground.
 
 `avatar.keep-loaded` defaults to `true`. While the avatar is meant to stay spawned, the plugin keeps its chunk tickets and Citizens `KEEP_CHUNK_LOADED` so an idle chunk unload cannot despawn it. If it still despawns, the next tick respawns it at the stored location. Set `avatar.keep-loaded` to `false` to release tickets after `avatar.idle-seconds` as before.
 

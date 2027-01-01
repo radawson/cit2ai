@@ -146,6 +146,13 @@ public final class SchemaInstaller {
                     dialect.booleanType()
             ));
             addAvatarStateColumns(connection, statement, dialect, tables.avatarState());
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        id VARCHAR(32) NOT NULL PRIMARY KEY,
+                        contents %s NOT NULL,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.avatarInventory(), dialect.blobType()));
         }
     }
 

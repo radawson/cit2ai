@@ -18,7 +18,11 @@ public final class AvatarCommand {
     public static final List<String> ACTIONS = List.of(
             "spawn", "despawn", "where", "walk", "fly", "tp", "look", "follow",
             "companion", "say", "tell", "snap", "stop", "job", "events", "abilities",
-            "reload", "rename", "skin", "help"
+            "reload", "rename", "skin", "give", "take", "inventory", "equip", "unequip", "help"
+    );
+
+    private static final List<String> PLAYER_ACTIONS = List.of(
+            "give", "take", "inventory", "equip", "unequip", "help"
     );
 
     private final Cit2AiPlugin plugin;
@@ -30,15 +34,19 @@ public final class AvatarCommand {
     public boolean handle(CommandSender sender, String[] args) {
         boolean console = !(sender instanceof Player);
         boolean operator = sender.isOp() || console;
-        if (!AvatarSafety.canControl(console, operator, sender.hasPermission(AvatarSafety.PERMISSION))) {
-            sender.sendMessage("You cannot control the cit2ai avatar.");
-            return true;
-        }
+        boolean admin = AvatarSafety.canControl(console, operator, sender.hasPermission(AvatarSafety.PERMISSION));
         if (args.length < 2 || args[1].equalsIgnoreCase("help")) {
-            sendHelp(sender);
+            sendHelp(sender, admin);
             return true;
         }
         String action = args[1].toLowerCase(Locale.ROOT);
+        if (PLAYER_ACTIONS.contains(action) && !action.equals("help")) {
+            return inventoryAction(sender, action, args);
+        }
+        if (!admin) {
+            sender.sendMessage("You cannot control the cit2ai avatar.");
+            return true;
+        }
         return switch (action) {
             case "spawn" -> spawn(sender, args);
             case "despawn" -> reply(sender, plugin.avatar().despawn());
@@ -55,7 +63,7 @@ public final class AvatarCommand {
             case "stop" -> reply(sender, plugin.avatar().stop("command"));
             case "job" -> reply(sender, plugin.avatar().jobStatus(args.length >= 3 ? args[2] : null));
             case "events" -> events(sender, args);
-            case "abilities" -> reply(sender, plugin.avatar().abilities().describe());
+            case "abilities" -> reply(sender, plugin.avatar().abilities().describe(inventoryEnabled()));
             case "reload" -> reply(sender, plugin.avatar().reloadAvatar());
             case "rename" -> rename(sender, args);
             case "skin" -> skin(sender, args);
@@ -69,6 +77,15 @@ public final class AvatarCommand {
     public List<String> complete(String[] args) {
         if (args.length == 2) {
             return prefix(ACTIONS, args[1]);
+        }
+        if (args.length == 4 && args[1].equalsIgnoreCase("equip")) {
+            return prefix(List.of("hand", "offhand", "head", "chest", "legs", "feet"), args[3]);
+        }
+        if (args.length == 3 && args[1].equalsIgnoreCase("unequip")) {
+            return prefix(List.of("hand", "offhand", "head", "chest", "legs", "feet"), args[2]);
+        }
+        if (args.length == 3 && args[1].equalsIgnoreCase("take")) {
+            return prefix(List.of("all"), args[2]);
         }
         if (args.length == 3 && List.of("follow", "companion", "tell").contains(args[1].toLowerCase(Locale.ROOT))) {
             List<String> names = new ArrayList<>();
@@ -202,7 +219,50 @@ public final class AvatarCommand {
         return true;
     }
 
-    private void sendHelp(CommandSender sender) {
+    private boolean inventoryAction(CommandSender sender, String action, String[] args) {
+        if (plugin.inventory() == null) {
+            sender.sendMessage("Avatar inventory is not ready.");
+            return true;
+        }
+        Player player = sender instanceof Player online ? online : null;
+        return switch (action) {
+            case "give" -> {
+                if (player == null) {
+                    sender.sendMessage("Only players can give items to the avatar.");
+                    yield true;
+                }
+                yield reply(sender, plugin.inventory().giveHeld(player, player.isSneaking()));
+            }
+            case "take" -> {
+                if (player == null) {
+                    sender.sendMessage("Only players can take items from the avatar.");
+                    yield true;
+                }
+                yield reply(sender, plugin.inventory().take(player, args.length >= 3 ? join(args, 2) : ""));
+            }
+            case "inventory" -> {
+                if (player != null) {
+                    yield reply(sender, plugin.inventory().openGui(player));
+                }
+                yield reply(sender, plugin.inventory().describe(null));
+            }
+            case "equip" -> {
+                net.cit2ai.avatar.AvatarEquipSlots.EquipArgs parsed =
+                        net.cit2ai.avatar.AvatarEquipSlots.parseEquipArgs(args.length >= 3 ? join(args, 2) : "");
+                yield reply(sender, plugin.inventory().equip(player, parsed.query(), parsed.slot()));
+            }
+            case "unequip" -> reply(sender, plugin.inventory().unequip(player, args.length >= 3 ? args[2] : ""));
+            default -> true;
+        };
+    }
+
+    private void sendHelp(CommandSender sender, boolean admin) {
+        sender.sendMessage("/cit2ai avatar give | take <item|slot|all> | inventory");
+        sender.sendMessage("/cit2ai avatar equip <item name|slot> [hand|offhand|head|chest|legs|feet]");
+        sender.sendMessage("/cit2ai avatar unequip <hand|offhand|head|chest|legs|feet>");
+        if (!admin) {
+            return;
+        }
         sender.sendMessage("/cit2ai avatar spawn|despawn|where|stop");
         sender.sendMessage("/cit2ai avatar walk|fly|tp [world] <x> <y> <z>");
         sender.sendMessage("/cit2ai avatar look <x> <y> <z> | look <yaw> <pitch>");
@@ -241,6 +301,10 @@ public final class AvatarCommand {
             return end < 0 ? where.substring(6) : where.substring(6, end);
         }
         return plugin.avatarSettings().defaultWorld();
+    }
+
+    private boolean inventoryEnabled() {
+        return plugin.inventory() != null && plugin.inventory().settings().enabled();
     }
 
     private static boolean reply(CommandSender sender, String message) {
