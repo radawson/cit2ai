@@ -43,6 +43,16 @@ Console and operators with `cit2ai.admin.avatar` can run:
 | `/cit2ai avatar rename <name>` | Change the NPC name and persist it. The skin stays independent of the name. |
 | `/cit2ai avatar skin <player\|clear>` | Borrow a signed Mojang profile skin by player name, or `clear` to keep the fixed default. |
 
+Players can also use:
+
+| Command | Purpose |
+| --- | --- |
+| `/cit2ai avatar give` | Give the held item. Right-click the avatar while holding an item to do the same. Sneak-right-click gives the whole stack when `avatar.inventory.sneak-gives-stack` is true. |
+| `/cit2ai avatar take <item\|slot\|all>` | Return items to the player. Companion players and holders of `cit2ai.avatar.take` may do this. |
+| `/cit2ai avatar inventory` | Show a text list. Players can open a read-only GUI when `avatar.inventory.gui` is true. |
+| `/cit2ai avatar equip <item name\|slot> [hand\|offhand\|head\|chest\|legs\|feet]` | Move an inventory item onto the Citizens `Equipment` trait. Armor slots are chosen from the item type when omitted. |
+| `/cit2ai avatar unequip <slot>` | Move equipment back into inventory. |
+
 Walk and fly stay in the current world. Use `tp` to change worlds. Long moves return a job id immediately. Poll `job` until the state is `arrived`, `blocked`, or `timed_out`.
 
 With `avatar.keep-loaded` true (the default), a spawned persisted avatar keeps plugin chunk tickets around itself even while idle, and Citizens `KEEP_CHUNK_LOADED` stays on. Tickets are released on explicit despawn or plugin disable. Set `avatar.keep-loaded` to false to restore the old rule: tickets are held only while the avatar is active and released when it is idle or despawned. Destination chunks are loaded with `getChunkAtAsync(..., false)` so the camera never generates new terrain.
@@ -59,11 +69,12 @@ With `avatar.keep-loaded` true (the default), a spawned persisted avatar keeps p
 - matches pace, including sprint
 - teleports to catch up when farther than `avatar.companion.catch-up-distance` or when the player changes world or uses a portal
 - steps aside in doorways so it does not block the player
-- stays invulnerable and still cannot break, place, open inventories, pick up items, or use economy
+- stays invulnerable and still cannot break, place, pick up ground items, or use economy
+- can receive items into a stored inventory and wear or hold them when asked
 
 Both `follow` and `companion` watch for a stalled navigator. If the avatar makes no meaningful progress toward the target for `avatar.follow.stall-seconds` (default 4), or the path fails while still far away, it retries once with a fresh path and then catch-up teleports. That recovery logs one console line and publishes a `follow_stuck` event. Starting follow or companion for another player cancels the previous job, clears stance and navigation, and `where` / `job` report the new target.
 
-Players talk to the avatar with `/ask <message>` or by addressing it in normal chat, for example `Minecraft, what is that statue?` or `@Minecraft`. Name matching is case-insensitive. Addressed chat works whether companion mode is on or off. The companion target can address the avatar from anywhere; other players must be within `avatar.ask-radius`. Those messages are stored as `player_chat` events for the external assistant. `/say` is a server broadcast command and is not captured. The plugin does not send town-NPC Ollama traffic for avatar chat.
+Players talk to the avatar with `/ask <message>` or by addressing it in normal chat, for example `Minecraft, what is that statue?` or `@Minecraft`. Name matching is case-insensitive. Addressed chat works whether companion mode is on or off. The companion target can address the avatar from anywhere; other players must be within `avatar.ask-radius`. Inventory phrases such as `Minecraft, wear this helmet` are matched first with fixed keywords. If the text looks like an inventory request but the keywords miss, the local model may choose only `inventory`, `give`, `take`, `equip`, `unequip`, or `none`, with validated arguments. PromptGuard still sanitizes the player text. Other addressed messages are stored as `player_chat` events for the external assistant. `/say` is a server broadcast command and is not captured. The plugin does not send town-NPC Ollama traffic for ordinary avatar chat.
 
 Assistant events, polled with `/cit2ai avatar events` or `GET /v1/avatar/events?after=`:
 
@@ -75,6 +86,10 @@ Assistant events, polled with `/cit2ai avatar events` or `GET /v1/avatar/events?
 - `follow_stuck` — follow or companion navigation stalled and the avatar caught up
 - `nearby_hostile` — hostile mobs near the companion player, scanned every `hostile-scan-ticks`
 - `avatar_say` — the avatar spoke
+- `item_received` — a player gave an item
+- `item_returned` — an item was returned to a player
+- `equipped` — the avatar wore or held an item
+- `unequipped` — equipment returned to inventory
 
 ## Camera
 
@@ -118,14 +133,16 @@ POST paths match the console actions: `/spawn`, `/despawn`, `/walk`, `/fly`, `/t
 
 - The avatar is not an operator.
 - Citizens protection and invulnerability stay on.
-- Block break, block place, item pickup, inventory use, and payments are blocked.
+- Block break, block place, ground-item pickup, opening the avatar's own inventory, and payments are blocked.
+- Avatar inventory contents are stored in SQL and restored after restart, reload, or unexpected despawn. Despawn does not drop those items.
 - WorldGuard entry is respected when WorldGuard is present.
 - Town NPC chat and town NPC actions cannot control the avatar.
-- Later abilities `avatar.abilities.fight` and `avatar.abilities.carry` default to false and also require `cit2ai.avatar.ability.fight` or `cit2ai.avatar.ability.carry`. This version never enables combat or item carrying.
+- Later abilities `avatar.abilities.fight` and `avatar.abilities.carry` default to false and also require `cit2ai.avatar.ability.fight` or `cit2ai.avatar.ability.carry`. Combat stays unused. Inventory carrying is available through the stored avatar inventory.
+- `/cit2ai avatar abilities` reports fight, carry, and inventory.
 
 ## Persistence
 
-Avatar UUID, name, pose, flying flag, spawned flag, companion target, and skin are stored in SQL table `cit2ai_avatar_state` (prefix configurable). SQLite is the default. MySQL uses the same table. On enable, a spawned avatar is restored if `avatar.restore-on-enable` is true, using the saved name, location, skin, and companion target. `avatar.name` is only the default when spawn omits a name. Say, tell, and `avatar_say` events use the spawned name stored with that state.
+Avatar UUID, name, pose, flying flag, spawned flag, companion target, and skin are stored in SQL table `cit2ai_avatar_state` (prefix configurable). Inventory and equipment bytes are stored in `cit2ai_avatar_inventory`. SQLite is the default. MySQL uses the same tables. Items are serialized with Paper `ItemStack#serializeAsBytes` so custom names, enchantments, and PDC survive. On enable, a spawned avatar is restored if `avatar.restore-on-enable` is true, using the saved name, location, skin, and companion target. `avatar.name` is only the default when spawn omits a name. Say, tell, and `avatar_say` events use the spawned name stored with that state.
 
 The avatar stays in the world when the companion player logs out and across server restarts. If the companion target is offline, the avatar idles in place. With `avatar.keep-loaded` true, it keeps chunk tickets while idle so a chunk unload cannot silently despawn it. If Citizens still despawns it, the next tick loads the stored chunk and respawns it. When that player logs back in, companion follow resumes automatically.
 
@@ -169,13 +186,12 @@ cit2ai avatar skin clear
 cit2ai avatar despawn
 ```
 
-Confirm the PNG and JSON appear under `plugins/cit2ai/snapshots/`, a persisted avatar stays spawned with no players online when `avatar.keep-loaded` is true, and a non-op player cannot run `/cit2ai avatar`.
+Confirm the PNG and JSON appear under `plugins/cit2ai/snapshots/`, a persisted avatar stays spawned with no players online when `avatar.keep-loaded` is true, a non-op player cannot run avatar control commands such as `/cit2ai avatar spawn`, and a nearby player can give, inspect, and take inventory items with the inventory commands.
 
 ## Planned follow-up
 
-This version delivers the avatar, camera, REST/console control, companion follow, addressed chat, and assistant events. Later work can add:
+This version delivers the avatar, camera, REST/console control, companion follow, addressed chat, assistant events, and a stored inventory with equipment. Later work can add:
 
 - optional combat alongside the companion player, still gated by config and permission
-- optional item carrying
 - richer entity snapshots in the camera, beyond blocks
 - a push channel for events instead of polling

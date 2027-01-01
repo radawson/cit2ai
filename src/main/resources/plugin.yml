@@ -10,7 +10,7 @@ commands:
   cit2ai:
     description: Create, assign, and manage conversational Citizens NPCs.
     usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status|avatar|delaymsg|persona>
-    permission: cit2ai.admin
+    permission: cit2ai.use
   talk:
     description: Start or continue a conversation with a nearby cit2ai NPC.
     usage: /talk [message]
@@ -23,8 +23,23 @@ permissions:
   cit2ai.talk:
     description: Talk with cit2ai Citizens NPCs.
     default: true
+  cit2ai.use:
+    description: Use player-facing cit2ai commands such as avatar inventory.
+    default: true
   cit2ai.avatar.ask:
     description: Address chat or /ask to the assistant avatar.
+    default: true
+  cit2ai.avatar.give:
+    description: Give held items to the assistant avatar.
+    default: true
+  cit2ai.avatar.take:
+    description: Take items back from the assistant avatar. Companion players can take without this node.
+    default: false
+  cit2ai.avatar.inventory:
+    description: View the assistant avatar inventory.
+    default: true
+  cit2ai.avatar.equip:
+    description: Ask the assistant avatar to wear or hold items from its inventory.
     default: true
   cit2ai.avatar.ability.fight:
     description: Reserved for a later optional combat ability.

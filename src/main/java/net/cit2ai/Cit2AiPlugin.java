@@ -4,6 +4,9 @@ import net.cit2ai.action.SafeNpcActionExecutor;
 import net.cit2ai.api.AiBrainProvider;
 import net.cit2ai.api.MemoryStore;
 import net.cit2ai.api.NpcActionExecutor;
+import net.cit2ai.avatar.AvatarInventoryService;
+import net.cit2ai.avatar.AvatarInventorySettings;
+import net.cit2ai.avatar.AvatarInventoryStore;
 import net.cit2ai.avatar.AvatarRestServer;
 import net.cit2ai.avatar.AvatarService;
 import net.cit2ai.avatar.AvatarSettings;
@@ -78,6 +81,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
     private MemorySummarizer summarizer;
     private AvatarSettings avatarSettings;
     private AvatarService avatar;
+    private AvatarInventoryService inventory;
     private AvatarRestServer avatarRest;
     private final AtomicBoolean storageReady = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
@@ -112,6 +116,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
         this.actions = new SafeNpcActionExecutor(this);
         this.conversations = new ConversationService(this);
         this.avatar = new AvatarService(this, avatarSettings);
+        this.inventory = new AvatarInventoryService(this, AvatarInventorySettings.from(getConfig()));
         this.avatarRest = new AvatarRestServer(this);
 
         Bukkit.getServicesManager().register(AiBrainProvider.class, brain, this, ServicePriority.Normal);
@@ -163,6 +168,9 @@ public final class Cit2AiPlugin extends JavaPlugin {
             this.bindings.reload();
             AvatarStateStore avatarStore = new AvatarStateStore(pool);
             avatar.attachStore(avatarStore);
+            AvatarInventoryStore inventoryStore = new AvatarInventoryStore(pool);
+            inventory.attachStore(inventoryStore);
+            inventory.loadNow();
             this.summarizer = new MemorySummarizer(memory, brain, settings, getLogger(), this::runStorageWrite);
             if (shuttingDown.get()) {
                 memoryService.detach();
@@ -201,6 +209,12 @@ public final class Cit2AiPlugin extends JavaPlugin {
         if (avatarRest != null) {
             avatarRest.stop();
         }
+        if (inventory != null) {
+            if (avatar != null && avatar.npc() != null) {
+                inventory.captureFromNpc(avatar.npc());
+            }
+            inventory.persist(true);
+        }
         if (avatar != null) {
             avatar.shutdown();
         }
@@ -225,6 +239,9 @@ public final class Cit2AiPlugin extends JavaPlugin {
         this.avatarSettings = AvatarSettings.from(getConfig());
         if (avatar != null) {
             avatar.reload(avatarSettings);
+        }
+        if (inventory != null) {
+            inventory.reload(AvatarInventorySettings.from(getConfig()));
         }
         if (avatarRest != null) {
             avatarRest.start(avatarSettings);
@@ -463,4 +480,5 @@ public final class Cit2AiPlugin extends JavaPlugin {
     public SafeNpcActionExecutor actions() { return actions; }
     public AvatarSettings avatarSettings() { return avatarSettings; }
     public AvatarService avatar() { return avatar; }
+    public AvatarInventoryService inventory() { return inventory; }
 }

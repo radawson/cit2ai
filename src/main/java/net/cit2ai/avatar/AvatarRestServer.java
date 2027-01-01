@@ -93,6 +93,14 @@ public final class AvatarRestServer {
                 write(exchange, 200, Map.of("where", sync(() -> plugin.avatar().where())));
                 return;
             }
+            if (path.equals("/v1/avatar/inventory") && method.equals("GET")) {
+                write(exchange, 200, Map.of("inventory", sync(() -> plugin.inventory().describe(null))));
+                return;
+            }
+            if (path.equals("/v1/avatar/abilities") && method.equals("GET")) {
+                write(exchange, 200, Map.of("abilities", sync(() -> plugin.avatar().abilities().describe())));
+                return;
+            }
             if (path.equals("/v1/avatar/events") && method.equals("GET")) {
                 long after = queryLong(exchange, "after", 0L);
                 List<Map<String, Object>> events = plugin.avatar().events().after(after).stream()
@@ -145,6 +153,8 @@ public final class AvatarRestServer {
             case "/v1/avatar/say" -> sync(() -> plugin.avatar().say(string(body, "message")));
             case "/v1/avatar/tell" -> sync(() -> plugin.avatar().tell(string(body, "player"), string(body, "message")));
             case "/v1/avatar/stop" -> sync(() -> plugin.avatar().stop("rest"));
+            case "/v1/avatar/equip" -> sync(() -> plugin.inventory().equip(null, string(body, "item"), string(body, "slot")));
+            case "/v1/avatar/unequip" -> sync(() -> plugin.inventory().unequip(null, string(body, "slot")));
             case "/v1/avatar/snap" -> sync(() -> plugin.avatar().snap(snapTarget(body))).get(60, TimeUnit.SECONDS);
             default -> null;
         };

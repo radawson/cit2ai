@@ -561,6 +561,22 @@ public final class AvatarService {
         if (plugin.promptGuard() != null) {
             text = plugin.promptGuard().sanitizeUntrusted(text, ScanMode.PLAYER, "avatar-chat");
         }
+        if (plugin.inventory() != null) {
+            AvatarInventoryService.ChatDisposition disposition = plugin.inventory().considerChat(player, text, rawMessage);
+            if (disposition != AvatarInventoryService.ChatDisposition.PASS) {
+                markActive();
+                return true;
+            }
+        }
+        publishAddressedChat(player, text, rawMessage);
+        markActive();
+        return true;
+    }
+
+    public void publishAddressedChat(Player player, String text, String rawMessage) {
+        if (player == null) {
+            return;
+        }
         Map<String, String> data = new LinkedHashMap<>();
         data.put("player", player.getName());
         data.put("uuid", player.getUniqueId().toString());
@@ -571,7 +587,6 @@ public final class AvatarService {
                 : plugin.promptGuard().sanitizeUntrusted(rawMessage, ScanMode.PLAYER, "avatar-chat"));
         publish("player_chat", data);
         markActive();
-        return true;
     }
 
     public void onCompanionQuit(Player player) {
