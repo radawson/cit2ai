@@ -27,6 +27,37 @@ class CompanionMathTest {
     }
 
     @Test
+    void plainFollowCatchUpWhenTargetIsFar() {
+        double catchUp = CompanionMath.followCatchUpDistance(18.0, 18.0);
+        assertEquals(
+                CompanionMath.FollowStance.CATCH_UP,
+                CompanionMath.followStance(55.0, true, 3.0, catchUp, CompanionMath.FollowStance.APPROACH)
+        );
+        assertEquals(
+                CompanionMath.FollowStance.APPROACH,
+                CompanionMath.followStance(12.0, true, 3.0, catchUp, null)
+        );
+        assertEquals(18.0, CompanionMath.followCatchUpDistance(0.0, 18.0), 1.0e-9);
+        assertEquals(24.0, CompanionMath.followCatchUpDistance(24.0, 18.0), 1.0e-9);
+    }
+
+    @Test
+    void omittedFollowCatchUpUsesCompanionSetting() {
+        org.bukkit.configuration.file.YamlConfiguration config = new org.bukkit.configuration.file.YamlConfiguration();
+        config.set("avatar.companion.catch-up-distance", 30.0);
+        org.bukkit.configuration.file.YamlConfiguration defaults = new org.bukkit.configuration.file.YamlConfiguration();
+        defaults.set("avatar.follow.catch-up-distance", 18.0);
+        config.setDefaults(defaults);
+        AvatarCompanionSettings settings = AvatarCompanionSettings.from(config);
+        assertEquals(30.0, settings.catchUpDistance(), 1.0e-9);
+        assertEquals(30.0, settings.followCatchUpDistance(), 1.0e-9);
+
+        config.set("avatar.follow.catch-up-distance", 24.0);
+        AvatarCompanionSettings overridden = AvatarCompanionSettings.from(config);
+        assertEquals(24.0, overridden.followCatchUpDistance(), 1.0e-9);
+    }
+
+    @Test
     void holdBandKeepsSpacingWithoutChasing() {
         assertEquals(3.0, CompanionMath.holdInner(3.0), 1.0e-9);
         assertEquals(5.0, CompanionMath.holdOuter(3.0), 1.0e-9);

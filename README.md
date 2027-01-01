@@ -253,6 +253,9 @@ Tab completion includes subcommands and personality filenames.
 | `avatar.keep-loaded` | `true` | Keep a spawned persisted avatar's chunks loaded while idle |
 | `avatar.idle-seconds` | `45` | Idle timeout used when `avatar.keep-loaded` is false |
 | `avatar.chunk-ticket-radius` | `4` | Plugin chunk ticket radius around the avatar |
+| `avatar.companion.catch-up-distance` | `18.0` | Companion teleports to catch up when farther than this |
+| `avatar.follow.catch-up-distance` | companion value | Plain follow catch-up distance; defaults to the companion setting |
+| `avatar.follow.stall-seconds` | `4` | Seconds without follow/companion progress before a path retry, then catch-up |
 
 Example MySQL settings for a shared `minecraft` database:
 
@@ -272,7 +275,7 @@ database:
 
 The avatar is a Citizens player-type NPC with the `cit2aiavatar` trait. It is separate from town conversation NPCs. Console commands such as `/cit2ai avatar spawn`, `walk`, `fly`, `tp`, `look`, `snap`, and `companion` are meant to be driven over SSH. A localhost REST API can do the same work when `avatar.rest.enabled` is true.
 
-`snap` writes a PNG from the avatar eye using a server-side raycaster and also prints a BlueMap free-flight URL. Companion mode follows a chosen player across worlds, reports addressed chat and nearby hostiles as events, and keeps the same safety defaults: invulnerable, no building, no inventory, no economy.
+`snap` writes a PNG from the avatar eye using a server-side raycaster and also prints a BlueMap free-flight URL. `/cit2ai avatar follow <player>` walks after that player and uses the same catch-up teleport as companion mode when the target is farther than `avatar.follow.catch-up-distance` (the companion value when unset). Companion mode follows a chosen player across worlds, reports addressed chat and nearby hostiles as events, and keeps the same safety defaults: invulnerable, no building, no inventory, no economy. If follow or companion navigation stalls, the avatar retries the path once, then catches up, and records a `follow_stuck` event. Starting follow or companion for a new player replaces the previous target.
 
 The avatar stays spawned when the companion player logs out and after a restart. Restore uses the saved name, location, skin, and companion target. If the companion is offline, the avatar idles in place and resumes following when that player returns. Players address it with `/ask` or by name in chat.
 
