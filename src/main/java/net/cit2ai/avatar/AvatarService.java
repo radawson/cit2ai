@@ -65,6 +65,7 @@ public final class AvatarService {
     private int followRefreshCounter;
     private final FollowStallWatch stallWatch = new FollowStallWatch();
     private long lastFollowPathMs;
+    private long followPathIdleSinceMs;
     private AvatarSkin currentSkin = AvatarSkin.defaults();
     private String companionName = "";
     private boolean lastSpawned;
@@ -922,7 +923,9 @@ public final class AvatarService {
         } else {
             applyFollowStance(npc, player, next);
         }
-        recoverFollowStall(npc, player, distance, sameWorld);
+        if (next != CompanionMath.FollowStance.CATCH_UP) {
+            recoverFollowStall(npc, player, distance, sameWorld);
+        }
         markActive();
     }
 
@@ -1052,6 +1055,7 @@ public final class AvatarService {
         lastFollowStand = null;
         followRefreshCounter = 0;
         lastFollowPathMs = 0L;
+        followPathIdleSinceMs = 0L;
         stallWatch.reset();
     }
 
@@ -1069,12 +1073,15 @@ public final class AvatarService {
         CompanionMath.Point avatar = new CompanionMath.Point(avatarLoc.getX(), avatarLoc.getY(), avatarLoc.getZ());
         boolean stillFar = FollowStallWatch.stillFar(distance, companionSettings.spacing());
         long now = System.currentTimeMillis();
-        long sincePath = lastFollowPathMs <= 0L ? Long.MAX_VALUE : now - lastFollowPathMs;
-        boolean pathFailed = stillFar && FollowStallWatch.pathFailed(
-                npc.getNavigator().isNavigating(),
-                npc.getNavigator().isPaused(),
-                sincePath
-        );
+        boolean navigating = npc.getNavigator().isNavigating();
+        boolean paused = npc.getNavigator().isPaused();
+        if (!stillFar || navigating || paused) {
+            followPathIdleSinceMs = 0L;
+        } else if (followPathIdleSinceMs <= 0L) {
+            followPathIdleSinceMs = now;
+        }
+        long idleMs = followPathIdleSinceMs <= 0L ? 0L : now - followPathIdleSinceMs;
+        boolean pathFailed = stillFar && FollowStallWatch.pathFailed(navigating, paused, idleMs);
         FollowStallWatch.Action action = stallWatch.update(
                 avatar,
                 distance,
@@ -1108,6 +1115,7 @@ public final class AvatarService {
         npc.getNavigator().cancelNavigation();
         npc.getNavigator().setPaused(false);
         lastFollowStand = null;
+        followPathIdleSinceMs = 0L;
         if (companion || followStance == CompanionMath.FollowStance.STEP_BACK) {
             Location stand = followStance == CompanionMath.FollowStance.STEP_BACK && inDoorway(player.getLocation())
                     ? asideLocation(player)

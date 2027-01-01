@@ -66,6 +66,9 @@ class FollowStallWatchTest {
         assertFalse(FollowStallWatch.pathFailed(false, true, 5000L));
         assertTrue(FollowStallWatch.stillFar(12.0, 3.0));
         assertFalse(FollowStallWatch.stillFar(5.0, 3.0));
+        assertEquals(0L, FollowStallWatch.idleMs(false, false, true, 0L, 1500L));
+        assertEquals(1000L, FollowStallWatch.idleMs(false, false, true, 500L, 1500L));
+        assertEquals(0L, FollowStallWatch.idleMs(true, false, true, 500L, 1500L));
     }
 
     private static FollowStallWatch.Action tick(

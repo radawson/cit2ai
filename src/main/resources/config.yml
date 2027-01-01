@@ -172,7 +172,7 @@ avatar:
   follow-refresh-ticks: 10
   follow:
     # Plain follow teleports to catch up at this distance. Omit to use companion.catch-up-distance.
-    catch-up-distance: 18.0
+    # catch-up-distance: 18.0
     # If follow or companion navigation makes no progress for this many seconds,
     # retry the path once, then catch up.
     stall-seconds: 4
