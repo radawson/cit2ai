@@ -36,6 +36,7 @@ public final class CompanionMindService {
     private final Map<PairKey, Long> lastActivity = new ConcurrentHashMap<>();
     private final Map<PairKey, Long> lastReflection = new ConcurrentHashMap<>();
     private final Map<PairKey, Boolean> dirty = new ConcurrentHashMap<>();
+    private final Map<UUID, Boolean> forgotten = new ConcurrentHashMap<>();
     private final AtomicBoolean ticking = new AtomicBoolean(false);
 
     public CompanionMindService(
@@ -113,24 +114,29 @@ public final class CompanionMindService {
     }
 
     public void recordTurn(UUID companionId, UUID playerId, UUID npcId, String role, String content) {
+        if (forgotten(companionId)) {
+            return;
+        }
         memory(companionId, playerId).append(npcId, playerId, role, content);
-        if (store != null) {
+        if (store != null && settings.memoryEnabled()) {
             store.appendTurn(companionId, playerId, role, content, settings.maxHistoryTurns());
         }
         touch(companionId, playerId);
-        dirty.put(new PairKey(companionId, playerId), Boolean.TRUE);
+        if (settings.memoryEnabled() || settings.personalityEnabled()) {
+            dirty.put(new PairKey(companionId, playerId), Boolean.TRUE);
+        }
     }
 
     public List<ChatTurn> history(UUID companionId, UUID playerId) {
         CompanionMemory memory = memory(companionId, playerId);
-        if (memory.size() == 0 && store != null) {
+        if (memory.size() == 0 && store != null && settings.memoryEnabled()) {
             memory.replace(store.recentTurns(companionId, playerId, settings.maxHistoryTurns()));
         }
         return memory.recent();
     }
 
     public void afterExchange(UUID companionId, UUID playerId, String playerText, String reply) {
-        if (!settings.memoryEnabled() || store == null) {
+        if (!settings.memoryEnabled() || store == null || forgotten(companionId)) {
             return;
         }
         JsonObject payload = new JsonObject();
@@ -238,6 +244,9 @@ public final class CompanionMindService {
     }
 
     public void deleteCompanion(UUID companionId) {
+        if (companionId != null) {
+            forgotten.put(companionId, Boolean.TRUE);
+        }
         forgetAll(companionId);
         store.forgetCompanion(companionId);
     }
@@ -261,7 +270,11 @@ public final class CompanionMindService {
     }
 
     private void runJob(MindJob job) {
-        if (job == null || store == null) {
+        if (job == null || store == null || forgotten(job.companionId())) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!store.claimJob(job.id(), now, now + 60_000L)) {
             return;
         }
         try {
@@ -271,6 +284,10 @@ public final class CompanionMindService {
                 case MindJob.REFLECT -> reflect(job);
                 default -> true;
             };
+            if (forgotten(job.companionId())) {
+                store.deleteJob(job.id());
+                return;
+            }
             if (done) {
                 store.deleteJob(job.id());
             } else {
@@ -297,6 +314,9 @@ public final class CompanionMindService {
         String raw = chat(prompt);
         if (raw == null) {
             return false;
+        }
+        if (forgotten(job.companionId())) {
+            return true;
         }
         List<MindJson.ExtractedMemory> extracted = MindJson.parseExtract(raw);
         long now = System.currentTimeMillis();
@@ -356,7 +376,9 @@ public final class CompanionMindService {
         if (last != null && now - last < settings.reflectionIntervalSeconds() * 1000L) {
             return false;
         }
-        List<ChatTurn> history = store.recentTurns(job.companionId(), job.playerId(), settings.maxHistoryTurns());
+        List<ChatTurn> history = settings.memoryEnabled()
+                ? store.recentTurns(job.companionId(), job.playerId(), settings.maxHistoryTurns())
+                : history(job.companionId(), job.playerId());
         List<Episode> episodes = store.listEpisodes(job.companionId(), job.playerId());
         RelationshipProfile relationship = store.loadRelationship(job.companionId(), job.playerId())
                 .orElse(RelationshipProfile.empty(job.companionId(), job.playerId()));
@@ -390,11 +412,15 @@ public final class CompanionMindService {
         if (raw == null) {
             return false;
         }
+        if (forgotten(job.companionId())) {
+            return true;
+        }
         MindJson.Reflection parsed = MindJson.parseReflection(raw);
         if (!parsed.usable()) {
             return false;
         }
-        if (!parsed.summary().isBlank() || parsed.trust() != null || parsed.affinity() != null || !parsed.tone().isBlank()) {
+        if (settings.memoryEnabled()
+                && (!parsed.summary().isBlank() || parsed.trust() != null || parsed.affinity() != null || !parsed.tone().isBlank())) {
             store.saveRelationship(new RelationshipProfile(
                     job.companionId(),
                     job.playerId(),
@@ -409,13 +435,15 @@ public final class CompanionMindService {
             TraitSet next = personality.traits().applyDeltas(parsed.traitDeltas());
             store.savePersonality(personality.withTraits(next, now));
         }
-        if (!parsed.dropIds().isEmpty()) {
-            store.deleteEpisodes(parsed.dropIds());
+        if (settings.memoryEnabled() && !parsed.dropIds().isEmpty()) {
+            store.deleteEpisodes(job.companionId(), job.playerId(), parsed.dropIds());
         }
-        for (MindJson.MergeDraft merge : parsed.merges()) {
-            mergeMemories(job.companionId(), job.playerId(), merge, now);
+        if (settings.memoryEnabled()) {
+            for (MindJson.MergeDraft merge : parsed.merges()) {
+                mergeMemories(job.companionId(), job.playerId(), merge, now);
+            }
+            prune(job.companionId(), job.playerId());
         }
-        prune(job.companionId(), job.playerId());
         episodeCache.remove(key);
         lastReflection.put(key, now);
         dirty.remove(key);
@@ -442,7 +470,7 @@ public final class CompanionMindService {
         String clean = sanitize(merge.text());
         float[] embedding = embed(clean);
         store.updateEpisode(keep.merged(clean, merge.importance(), embedding, now));
-        store.deleteEpisodes(drop);
+        store.deleteEpisodes(companionId, playerId, drop);
     }
 
     private void prune(UUID companionId, UUID playerId) {
@@ -457,11 +485,14 @@ public final class CompanionMindService {
                 drop.add(episode.id());
             }
         }
-        store.deleteEpisodes(drop);
+        store.deleteEpisodes(companionId, playerId, drop);
     }
 
     private void queueReflection(UUID companionId, UUID playerId) {
-        if (store == null || (!settings.memoryEnabled() && !settings.personalityEnabled())) {
+        if (store == null || forgotten(companionId) || (!settings.memoryEnabled() && !settings.personalityEnabled())) {
+            return;
+        }
+        if (store.hasPendingJob(companionId, playerId, MindJob.REFLECT)) {
             return;
         }
         JsonObject payload = new JsonObject();
@@ -470,6 +501,10 @@ public final class CompanionMindService {
         MindJob job = new MindJob(0L, companionId, playerId, MindJob.REFLECT, payload.toString(), 0, now, now);
         long id = store.enqueue(job);
         runJob(new MindJob(id, companionId, playerId, MindJob.REFLECT, payload.toString(), 0, now, now));
+    }
+
+    private boolean forgotten(UUID companionId) {
+        return companionId != null && Boolean.TRUE.equals(forgotten.get(companionId));
     }
 
     private void retry(MindJob job) {

@@ -165,17 +165,28 @@ public final class CompanionMindStore {
     }
 
     public void deleteEpisodes(List<Long> ids) {
+        deleteEpisodes(null, null, ids);
+    }
+
+    public void deleteEpisodes(UUID companionId, UUID playerId, List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
             return;
         }
         String table = pool.tables().companionEpisodes();
+        String sql = companionId == null || playerId == null
+                ? "DELETE FROM " + table + " WHERE id = ?"
+                : "DELETE FROM " + table + " WHERE id = ? AND companion_id = ? AND player_uuid = ?";
         Sql.withConnection(pool, connection -> {
-            try (PreparedStatement statement = connection.prepareStatement("DELETE FROM " + table + " WHERE id = ?")) {
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 for (Long id : ids) {
                     if (id == null) {
                         continue;
                     }
                     statement.setLong(1, id);
+                    if (companionId != null && playerId != null) {
+                        statement.setString(2, companionId.toString());
+                        statement.setString(3, playerId.toString());
+                    }
                     statement.addBatch();
                 }
                 statement.executeBatch();
@@ -304,6 +315,36 @@ public final class CompanionMindStore {
                 statement.executeUpdate();
                 try (ResultSet keys = statement.getGeneratedKeys()) {
                     return keys.next() ? keys.getLong(1) : 0L;
+                }
+            }
+        });
+    }
+
+    public boolean claimJob(long id, long now, long leaseUntil) {
+        String table = pool.tables().companionMindJobs();
+        return Sql.withConnection(pool, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE " + table + " SET next_attempt_at = ? WHERE id = ? AND next_attempt_at <= ?"
+            )) {
+                statement.setLong(1, leaseUntil);
+                statement.setLong(2, id);
+                statement.setLong(3, now);
+                return statement.executeUpdate() == 1;
+            }
+        });
+    }
+
+    public boolean hasPendingJob(UUID companionId, UUID playerId, String kind) {
+        String table = pool.tables().companionMindJobs();
+        return Sql.withConnection(pool, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT 1 FROM " + table + " WHERE companion_id = ? AND player_uuid = ? AND kind = ? LIMIT 1"
+            )) {
+                statement.setString(1, companionId.toString());
+                statement.setString(2, playerId == null ? "" : playerId.toString());
+                statement.setString(3, kind);
+                try (ResultSet result = statement.executeQuery()) {
+                    return result.next();
                 }
             }
         });

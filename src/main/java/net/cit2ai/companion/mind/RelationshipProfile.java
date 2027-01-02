@@ -23,7 +23,7 @@ public record RelationshipProfile(
     }
 
     public boolean blank() {
-        return summary.isBlank() && tone.isBlank();
+        return updatedAt == 0L && summary.isBlank() && tone.isBlank();
     }
 
     public String promptText() {

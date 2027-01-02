@@ -206,16 +206,13 @@ public final class CompanionService {
                 removeNpc(CitizensAPI.getNPCRegistry().getByUniqueId(record.npcId()));
             }
             UUID companionId = record.companionId();
-            if (mind != null) {
-                Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> mind.endCompanionSessions(companionId));
-            }
             plugin.storageRunLogged("delete companion", () -> {
                 store.delete(companionId);
                 if (poolHolder != null) {
                     new CompanionInventoryStore(poolHolder.pool, companionId).delete();
                 }
                 if (mind != null) {
-                    Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> mind.deleteCompanion(companionId));
+                    mind.deleteCompanion(companionId);
                 }
             });
         }

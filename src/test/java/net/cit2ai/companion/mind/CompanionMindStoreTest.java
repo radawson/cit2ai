@@ -55,6 +55,19 @@ class CompanionMindStoreTest {
             store.deleteJob(jobId);
             assertTrue(store.dueJobs(2L, 4).isEmpty());
 
+            UUID otherPlayer = UUID.randomUUID();
+            long keep = store.insertEpisode(new Episode(0L, companion, otherPlayer, "other pair", 5, embedding, 10L, 10L, 0.0));
+            store.deleteEpisodes(companion, player, List.of(keep));
+            assertEquals(1, store.listEpisodes(companion, otherPlayer).size());
+            store.deleteEpisodes(companion, otherPlayer, List.of(keep));
+            assertTrue(store.listEpisodes(companion, otherPlayer).isEmpty());
+
+            long claimed = store.enqueue(new MindJob(0L, companion, player, MindJob.REFLECT, "{}", 0, 1L, 1L));
+            assertTrue(store.claimJob(claimed, 2L, 60_000L));
+            assertTrue(!store.claimJob(claimed, 2L, 60_000L));
+            assertTrue(store.hasPendingJob(companion, player, MindJob.REFLECT));
+            store.deleteJob(claimed);
+
             store.forgetPair(companion, player);
             assertTrue(store.recentTurns(companion, player, 4).isEmpty());
             store.forgetCompanion(companion);
