@@ -46,4 +46,35 @@ class CompanionPromptTest {
         long matches = messages.stream().filter(message -> message.content().contains("What is over that ridge?")).count();
         assertEquals(1, matches);
     }
+
+    @Test
+    void promptDropsOldestHistoryToStayWithinBudget() {
+        List<net.cit2ai.api.ChatTurn> history = new java.util.ArrayList<>();
+        java.util.UUID npc = java.util.UUID.randomUUID();
+        java.util.UUID player = java.util.UUID.randomUUID();
+        for (int i = 0; i < 6; i++) {
+            history.add(new net.cit2ai.api.ChatTurn(
+                    i + 1L,
+                    npc,
+                    player,
+                    i % 2 == 0 ? "user" : "assistant",
+                    "history-turn-" + i + "-" + "x".repeat(800),
+                    java.time.Instant.now()
+            ));
+        }
+        List<OllamaClient.ChatMessage> messages = CompanionPrompt.build(
+                "Scout",
+                "Rick",
+                "Rick",
+                "You are a helpful trail companion.",
+                history,
+                "What is over that ridge?",
+                TestSettings.create("http://127.0.0.1:11434"),
+                null
+        );
+        int total = messages.stream().mapToInt(message -> message.content().length()).sum();
+        assertTrue(total <= TestSettings.create("http://127.0.0.1:11434").maxPromptChars());
+        assertTrue(messages.getLast().content().contains("What is over that ridge?"));
+        assertFalse(messages.stream().anyMatch(message -> message.content().contains("history-turn-0-")));
+    }
 }

@@ -43,6 +43,7 @@ public final class CompanionService {
     private final Map<UUID, CompanionRecord> saved = new ConcurrentHashMap<>();
     private final Map<UUID, AtomicLong> ownerEpoch = new ConcurrentHashMap<>();
     private final AtomicBoolean cacheReady = new AtomicBoolean(false);
+    private final AtomicBoolean cacheFailed = new AtomicBoolean(false);
     private OllamaClient overrideClient;
 
     public CompanionService(Cit2AiPlugin plugin, CompanionSettings settings) {
@@ -77,9 +78,12 @@ public final class CompanionService {
         }
         plugin.storageCall(store::loadAll).whenComplete((records, error) -> Bukkit.getScheduler().runTask(plugin, () -> {
             if (error != null || records == null) {
-                cacheReady.set(true);
+                cacheFailed.set(true);
+                plugin.getLogger().warning("Unable to load companions: " + (error == null ? "empty result" : error.getMessage()));
+                Bukkit.getScheduler().runTaskLater(plugin, this::restoreOnline, 100L);
                 return;
             }
+            cacheFailed.set(false);
             saved.clear();
             for (CompanionRecord record : records) {
                 saved.put(record.companionId(), record);
@@ -104,7 +108,9 @@ public final class CompanionService {
             return "Only an online player can summon a companion.";
         }
         if (!plugin.storageReady() || store == null || !cacheReady.get()) {
-            return "cit2ai storage is still starting. Try again in a moment.";
+            return cacheFailed.get()
+                    ? "Companion storage could not be read. Try again in a moment."
+                    : "cit2ai storage is still starting. Try again in a moment.";
         }
         List<CompanionRecord> owned = ownedRecords(owner.getUniqueId());
         CompanionRecord despawned = firstDespawned(owned);
@@ -279,7 +285,15 @@ public final class CompanionService {
         if (companion == null) {
             return;
         }
-        onAddressedChat(player, companion.record.name() + ", hello");
+        if (!canAddress(player, companion)) {
+            return;
+        }
+        String text = "hello";
+        AvatarInventoryService.ChatDisposition disposition = companion.inventory.considerChat(player, text, companion.record.name() + ", hello");
+        if (disposition != AvatarInventoryService.ChatDisposition.PASS) {
+            return;
+        }
+        converse(player, companion, text);
     }
 
     public boolean giveHeld(Player player, boolean sneaking, Entity clicked) {
@@ -360,7 +374,10 @@ public final class CompanionService {
                     continue;
                 }
                 if (companion.record.spawned() && owner != null && owner.isOnline()) {
-                    spawnNpc(npc == null ? recreate(companion) : npc, standBeside(owner));
+                    Location stand = standBeside(owner);
+                    if (worldGuard.allowed(stand)) {
+                        spawnNpc(npc == null ? recreate(companion) : npc, stand);
+                    }
                 }
                 continue;
             }
@@ -434,7 +451,7 @@ public final class CompanionService {
     }
 
     private void restoreForOwner(Player player, CompanionRecord record, long epoch) {
-        if (player == null || record == null || epochOf(player.getUniqueId()) != epoch) {
+        if (!settings.enabled() || player == null || !player.isOnline() || record == null || epochOf(player.getUniqueId()) != epoch) {
             return;
         }
         if (!saved.containsKey(record.companionId())) {
@@ -451,6 +468,9 @@ public final class CompanionService {
         }
         Location stand = standBeside(player);
         if (action == CompanionLifecycle.LoginAction.RESPAWN || companion.npc() == null || !companion.npc().isSpawned()) {
+            if (!worldGuard.allowed(stand)) {
+                return;
+            }
             NPC npc = companion.npc();
             if (npc == null) {
                 npc = recreate(companion);
@@ -476,7 +496,11 @@ public final class CompanionService {
         if (npc == null) {
             npc = recreate(companion);
         }
-        spawnNpc(npc, standBeside(owner));
+        Location stand = standBeside(owner);
+        if (!worldGuard.allowed(stand)) {
+            return "WorldGuard blocked the companion from entering that location.";
+        }
+        spawnNpc(npc, stand);
         companion.record = companion.record.withSpawned(true, false);
         companion.follow.start(npc);
         persist(companion);
@@ -511,6 +535,9 @@ public final class CompanionService {
         plugin.brain().queue().submit(() -> client.chatPlain(messages)).whenComplete((raw, error) ->
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     companion.generating = false;
+                    if (live.get(companion.record.companionId()) != companion) {
+                        return;
+                    }
                     Player online = Bukkit.getPlayer(player.getUniqueId());
                     if (online == null) {
                         return;
@@ -684,7 +711,7 @@ public final class CompanionService {
 
     private void spawnParked(CompanionRecord record) {
         Location location = parkedLocation(record);
-        if (location == null) {
+        if (location == null || !worldGuard.allowed(location)) {
             return;
         }
         LiveCompanion companion = live.get(record.companionId());

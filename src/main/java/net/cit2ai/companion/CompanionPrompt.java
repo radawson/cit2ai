@@ -51,9 +51,28 @@ public final class CompanionPrompt {
         }
         String player = scanner.sanitizeUntrusted(playerMessage, ScanMode.PLAYER, "companion-chat");
         messages.add(new OllamaClient.ChatMessage("user", PREAMBLE.wrapPlayer(player)));
-        if (PREAMBLE.text().length() + persona.length() > max && !messages.isEmpty()) {
+        return capTotal(messages, max);
+    }
+
+    private static List<OllamaClient.ChatMessage> capTotal(List<OllamaClient.ChatMessage> messages, int maxChars) {
+        int total = messages.stream().mapToInt(message -> message.content().length()).sum();
+        if (total <= maxChars || messages.size() <= 2) {
             return messages;
         }
-        return messages;
+        List<OllamaClient.ChatMessage> trimmed = new ArrayList<>();
+        trimmed.add(messages.getFirst());
+        int remaining = maxChars - messages.getFirst().content().length() - messages.getLast().content().length();
+        List<OllamaClient.ChatMessage> middle = new ArrayList<>();
+        for (int i = messages.size() - 2; i >= 1; i--) {
+            OllamaClient.ChatMessage message = messages.get(i);
+            if (remaining - message.content().length() < 0) {
+                break;
+            }
+            middle.addFirst(message);
+            remaining -= message.content().length();
+        }
+        trimmed.addAll(middle);
+        trimmed.add(messages.getLast());
+        return trimmed;
     }
 }
