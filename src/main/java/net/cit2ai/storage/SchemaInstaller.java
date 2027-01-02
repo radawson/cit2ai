@@ -181,6 +181,67 @@ public final class SchemaInstaller {
                         updated_at BIGINT NOT NULL
                     )
                     """.formatted(tables.companionInventory(), dialect.blobType()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        id %s,
+                        companion_id VARCHAR(36) NOT NULL,
+                        player_uuid VARCHAR(36) NOT NULL,
+                        role VARCHAR(32) NOT NULL,
+                        content TEXT NOT NULL,
+                        created_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionTurns(), dialect.autoIncrementPrimaryKey()));
+            createIndex(statement, dialect, "idx_" + tables.companionTurns() + "_pair",
+                    tables.companionTurns(), "companion_id, player_uuid, id");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        id %s,
+                        companion_id VARCHAR(36) NOT NULL,
+                        player_uuid VARCHAR(36) NOT NULL,
+                        content TEXT NOT NULL,
+                        importance DOUBLE NOT NULL,
+                        embedding %s,
+                        created_at BIGINT NOT NULL,
+                        last_accessed BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionEpisodes(), dialect.autoIncrementPrimaryKey(), dialect.blobType()));
+            createIndex(statement, dialect, "idx_" + tables.companionEpisodes() + "_pair",
+                    tables.companionEpisodes(), "companion_id, player_uuid");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        companion_id VARCHAR(36) NOT NULL,
+                        player_uuid VARCHAR(36) NOT NULL,
+                        summary TEXT NOT NULL,
+                        tone VARCHAR(64) NOT NULL,
+                        trust DOUBLE NOT NULL,
+                        affinity DOUBLE NOT NULL,
+                        updated_at BIGINT NOT NULL,
+                        PRIMARY KEY (companion_id, player_uuid)
+                    )
+                    """.formatted(tables.companionRelationships()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        companion_id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        traits TEXT NOT NULL,
+                        self_description TEXT NOT NULL,
+                        seeded_from VARCHAR(128) NOT NULL,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionPersonality()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        id %s,
+                        companion_id VARCHAR(36) NOT NULL,
+                        player_uuid VARCHAR(36) NOT NULL,
+                        kind VARCHAR(32) NOT NULL,
+                        payload TEXT NOT NULL,
+                        attempts INTEGER NOT NULL,
+                        next_attempt_at BIGINT NOT NULL,
+                        created_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionMindJobs(), dialect.autoIncrementPrimaryKey()));
+            createIndex(statement, dialect, "idx_" + tables.companionMindJobs() + "_due",
+                    tables.companionMindJobs(), "next_attempt_at, id");
         }
     }
 

@@ -73,7 +73,7 @@ public final class CompanionSettings {
         }
         return new CompanionSettings(
                 config == null || config.getBoolean("companion.enabled", true),
-                config == null ? "companion" : config.getString("companion.personality", "companion"),
+                net.cit2ai.companion.mind.CompanionMindSettings.personalityFile(config, "companion"),
                 config == null ? "Companion" : config.getString("companion.name", "Companion"),
                 config == null ? 3.0 : config.getDouble("companion.follow-distance", 3.0),
                 config == null ? 18.0 : config.getDouble("companion.catch-up-distance", 18.0),

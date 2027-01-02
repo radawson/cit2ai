@@ -33,6 +33,24 @@ public final class CompanionMemory {
         return List.copyOf(turns);
     }
 
+    public synchronized void replace(List<ChatTurn> loaded) {
+        turns.clear();
+        nextId = 1L;
+        if (loaded == null) {
+            return;
+        }
+        for (ChatTurn turn : loaded) {
+            if (turn == null || turn.content() == null || turn.content().isBlank()) {
+                continue;
+            }
+            turns.add(turn);
+            nextId = Math.max(nextId, turn.id() + 1);
+        }
+        while (turns.size() > maxTurns) {
+            turns.removeFirst();
+        }
+    }
+
     public synchronized void clear() {
         turns.clear();
     }

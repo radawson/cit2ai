@@ -77,4 +77,31 @@ class CompanionPromptTest {
         assertTrue(messages.getLast().content().contains("What is over that ridge?"));
         assertFalse(messages.stream().anyMatch(message -> message.content().contains("history-turn-0-")));
     }
+
+    @Test
+    void personalityFileStaysTheAnchorWhenMindLayersAreAdded() {
+        List<OllamaClient.ChatMessage> messages = CompanionPrompt.build(
+                "Scout",
+                "Rick",
+                "Rick",
+                "You are a helpful trail companion.",
+                List.of(),
+                "What is over that ridge?",
+                TestSettings.create("http://127.0.0.1:11434"),
+                null,
+                new net.cit2ai.companion.mind.MindLayer(
+                        "You are quite warm.",
+                        "warmth=0.74",
+                        "Travel partners. Trust 0.70, affinity 0.80.",
+                        List.of("Likes river stones"),
+                        net.cit2ai.companion.mind.CompanionMindSettings.defaults()
+                )
+        );
+        String system = messages.getFirst().content();
+        assertTrue(system.contains("You are a helpful trail companion."));
+        assertTrue(system.contains("starter character from the personality file"));
+        assertTrue(system.contains("You are quite warm."));
+        assertTrue(system.contains("Likes river stones"));
+        assertTrue(system.indexOf("You are a helpful trail companion.") < system.indexOf("You are quite warm."));
+    }
 }
