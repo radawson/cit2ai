@@ -153,6 +153,90 @@ public final class SchemaInstaller {
                         updated_at BIGINT NOT NULL
                     )
                     """.formatted(tables.avatarInventory(), dialect.blobType()));
+            migrateCompanionTables(connection, statement, dialect, tables);
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        companion_id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        owner_uuid VARCHAR(36) NOT NULL,
+                        npc_uuid VARCHAR(36) NOT NULL,
+                        npc_id INTEGER NOT NULL,
+                        name VARCHAR(64) NOT NULL,
+                        world VARCHAR(64) NOT NULL,
+                        x DOUBLE NOT NULL,
+                        y DOUBLE NOT NULL,
+                        z DOUBLE NOT NULL,
+                        yaw FLOAT NOT NULL,
+                        pitch FLOAT NOT NULL,
+                        spawned %s,
+                        parked %s,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionState(), dialect.booleanType(), dialect.booleanType()));
+            createIndex(statement, dialect, "idx_" + tables.companionState() + "_owner",
+                    tables.companionState(), "owner_uuid");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        companion_id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        contents %s NOT NULL,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionInventory(), dialect.blobType()));
+        }
+    }
+
+    private static void migrateCompanionTables(
+            Connection connection,
+            Statement statement,
+            SqlDialect dialect,
+            TableNames tables
+    ) throws SQLException {
+        if (hasColumn(connection, dialect, tables.companionState(), "owner_uuid")
+                && !hasColumn(connection, dialect, tables.companionState(), "companion_id")) {
+            String next = tables.companionState() + "_v2";
+            statement.execute("DROP TABLE IF EXISTS " + next);
+            statement.execute("""
+                    CREATE TABLE %s (
+                        companion_id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        owner_uuid VARCHAR(36) NOT NULL,
+                        npc_uuid VARCHAR(36) NOT NULL,
+                        npc_id INTEGER NOT NULL,
+                        name VARCHAR(64) NOT NULL,
+                        world VARCHAR(64) NOT NULL,
+                        x DOUBLE NOT NULL,
+                        y DOUBLE NOT NULL,
+                        z DOUBLE NOT NULL,
+                        yaw FLOAT NOT NULL,
+                        pitch FLOAT NOT NULL,
+                        spawned %s,
+                        parked %s,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(next, dialect.booleanType(), dialect.booleanType()));
+            statement.execute("""
+                    INSERT INTO %s (companion_id, owner_uuid, npc_uuid, npc_id, name, world, x, y, z, yaw, pitch, spawned, parked, updated_at)
+                    SELECT owner_uuid, owner_uuid, npc_uuid, npc_id, name, world, x, y, z, yaw, pitch, spawned, parked, updated_at
+                    FROM %s
+                    """.formatted(next, tables.companionState()));
+            statement.execute("DROP TABLE " + tables.companionState());
+            statement.execute("ALTER TABLE " + next + " RENAME TO " + tables.companionState());
+        }
+        if (hasColumn(connection, dialect, tables.companionInventory(), "owner_uuid")
+                && !hasColumn(connection, dialect, tables.companionInventory(), "companion_id")) {
+            String next = tables.companionInventory() + "_v2";
+            statement.execute("DROP TABLE IF EXISTS " + next);
+            statement.execute("""
+                    CREATE TABLE %s (
+                        companion_id VARCHAR(36) NOT NULL PRIMARY KEY,
+                        contents %s NOT NULL,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(next, dialect.blobType()));
+            statement.execute("""
+                    INSERT INTO %s (companion_id, contents, updated_at)
+                    SELECT owner_uuid, contents, updated_at FROM %s
+                    """.formatted(next, tables.companionInventory()));
+            statement.execute("DROP TABLE " + tables.companionInventory());
+            statement.execute("ALTER TABLE " + next + " RENAME TO " + tables.companionInventory());
         }
     }
 

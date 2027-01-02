@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
     private static final List<String> SUBCOMMANDS = List.of(
             "create", "assign", "personality", "personalities", "attach", "detach",
-            "reload", "list", "inspect", "memory", "status", "avatar", "delaymsg", "persona", "help"
+            "reload", "list", "inspect", "memory", "status", "avatar", "companion", "delaymsg", "persona", "help"
     );
 
     private final Cit2AiPlugin plugin;
@@ -45,7 +45,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         String sub = args[0].toLowerCase(Locale.ROOT);
-        if (!sub.equals("avatar") && !sender.hasPermission("cit2ai.admin")
+        if (!sub.equals("avatar") && !sub.equals("companion") && !sender.hasPermission("cit2ai.admin")
                 && !hasAnyAdminChild(sender)) {
             sender.sendMessage("You cannot use that cit2ai command.");
             return true;
@@ -62,6 +62,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
             case "memory" -> memory(sender, args);
             case "status" -> status(sender);
             case "avatar" -> new AvatarCommand(plugin).handle(sender, args);
+            case "companion" -> new CompanionCommand(plugin).handle(sender, args);
             case "delaymsg" -> delayMsg(sender, args);
             case "persona" -> persona(sender, args);
             default -> {
@@ -434,6 +435,7 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage("/cit2ai avatar help");
         sender.sendMessage("/cit2ai avatar give | take <item|slot|all> | inventory");
         sender.sendMessage("/cit2ai avatar equip <item|slot> [slot] | unequip <slot>");
+        sender.sendMessage("/cit2ai companion help");
         sender.sendMessage("/cit2ai delaymsg [npc]");
         sender.sendMessage("/cit2ai delaymsg <npc> <message>");
         sender.sendMessage("/cit2ai delaymsg <npc> add [considering|thinking|fallback] <message>");
@@ -587,6 +589,9 @@ public final class Cit2AiCommand implements CommandExecutor, TabCompleter {
         String sub = args[0].toLowerCase(Locale.ROOT);
         if (sub.equals("avatar")) {
             return new AvatarCommand(plugin).complete(args);
+        }
+        if (sub.equals("companion")) {
+            return new CompanionCommand(plugin).complete(args);
         }
         if (args.length == 2 && (sub.equals("assign") || sub.equals("personality"))) {
             return prefix(plugin.personalities().names(), args[1]);

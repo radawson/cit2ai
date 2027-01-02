@@ -5,6 +5,7 @@ import net.cit2ai.api.AiBrainProvider;
 import net.cit2ai.api.MemoryStore;
 import net.cit2ai.api.NpcActionExecutor;
 import net.cit2ai.avatar.AvatarInventoryService;
+import net.cit2ai.avatar.PluginChunkTickets;
 import net.cit2ai.avatar.AvatarInventorySettings;
 import net.cit2ai.avatar.AvatarInventoryStore;
 import net.cit2ai.avatar.AvatarRestServer;
@@ -13,16 +14,21 @@ import net.cit2ai.avatar.AvatarSettings;
 import net.cit2ai.avatar.AvatarStateStore;
 import net.cit2ai.citizens.AvatarTrait;
 import net.cit2ai.citizens.Cit2AiTrait;
+import net.cit2ai.citizens.CompanionTrait;
 import net.cit2ai.citizens.NpcMotionController;
 import net.cit2ai.command.AskCommand;
 import net.cit2ai.command.Cit2AiCommand;
 import net.cit2ai.command.TalkCommand;
+import net.cit2ai.companion.CompanionService;
+import net.cit2ai.companion.CompanionSettings;
+import net.cit2ai.companion.CompanionStore;
 import net.cit2ai.config.PluginSettings;
 import net.cit2ai.conversation.ConversationRegistry;
 import net.cit2ai.conversation.ConversationService;
 import net.cit2ai.conversation.DelayMessageResolver;
 import net.cit2ai.conversation.DelayMessageSet;
 import net.cit2ai.listener.AvatarListener;
+import net.cit2ai.listener.CompanionListener;
 import net.cit2ai.listener.ConversationChatListener;
 import net.cit2ai.listener.PlayerSessionListener;
 import net.cit2ai.memory.MemorySummarizer;
@@ -83,6 +89,9 @@ public final class Cit2AiPlugin extends JavaPlugin {
     private AvatarService avatar;
     private AvatarInventoryService inventory;
     private AvatarRestServer avatarRest;
+    private CompanionSettings companionSettings;
+    private CompanionService companions;
+    private PluginChunkTickets chunkTickets;
     private final AtomicBoolean storageReady = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private final List<String> pendingPersonalityAlerts = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -92,6 +101,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
         saveDefaultConfig();
         this.settings = PluginSettings.from(getConfig());
         this.avatarSettings = AvatarSettings.from(getConfig());
+        this.companionSettings = CompanionSettings.from(getConfig(), settings);
         this.promptGuardSettings = PromptGuardSettings.from(getConfig(), getLogger());
         this.promptGuard = new PromptGuard(promptGuardSettings);
         Path data = getDataFolder().toPath();
@@ -100,6 +110,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
             Files.createDirectories(data.resolve(avatarSettings.snapshotFolder()));
             copyDefaultPersonality("personalities/blacksmith.txt");
             copyDefaultPersonality("personalities/tavernkeeper.md");
+            copyDefaultPersonality("personalities/companion.md");
         } catch (IOException ex) {
             throw new IllegalStateException("Unable to prepare cit2ai data folders", ex);
         }
@@ -115,8 +126,10 @@ public final class Cit2AiPlugin extends JavaPlugin {
         this.motion = new NpcMotionController(settings);
         this.actions = new SafeNpcActionExecutor(this);
         this.conversations = new ConversationService(this);
+        this.chunkTickets = new PluginChunkTickets(this);
         this.avatar = new AvatarService(this, avatarSettings);
         this.inventory = new AvatarInventoryService(this, AvatarInventorySettings.from(getConfig()));
+        this.companions = new CompanionService(this, companionSettings);
         this.avatarRest = new AvatarRestServer(this);
 
         Bukkit.getServicesManager().register(AiBrainProvider.class, brain, this, ServicePriority.Normal);
@@ -126,6 +139,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
         if (CitizensAPI.hasImplementation()) {
             CitizensAPI.getTraitFactory().registerTrait(TraitInfo.create(Cit2AiTrait.class).withName("cit2ai"));
             CitizensAPI.getTraitFactory().registerTrait(TraitInfo.create(AvatarTrait.class).withName("cit2aiavatar"));
+            CitizensAPI.getTraitFactory().registerTrait(TraitInfo.create(CompanionTrait.class).withName("cit2aicompanion"));
         } else {
             getLogger().severe("Citizens is not available. cit2ai cannot start.");
             Bukkit.getPluginManager().disablePlugin(this);
@@ -141,9 +155,11 @@ public final class Cit2AiPlugin extends JavaPlugin {
         Bukkit.getPluginManager().registerEvents(new ConversationChatListener(this), this);
         Bukkit.getPluginManager().registerEvents(new PlayerSessionListener(this), this);
         Bukkit.getPluginManager().registerEvents(new AvatarListener(this), this);
+        Bukkit.getPluginManager().registerEvents(new CompanionListener(this), this);
 
         Bukkit.getScheduler().runTaskTimer(this, () -> conversations.tick(), 20L, 20L);
         Bukkit.getScheduler().runTaskTimer(this, () -> avatar.tick(), 5L, 5L);
+        Bukkit.getScheduler().runTaskTimer(this, () -> companions.tick(), 5L, 5L);
         avatarRest.start(avatarSettings);
         Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> brain.refreshReachable(), 20L, 20L * 30);
         Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> brain.modelLoad().refreshIfStale(), 40L, 40L);
@@ -171,6 +187,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
             AvatarInventoryStore inventoryStore = new AvatarInventoryStore(pool);
             inventory.attachStore(inventoryStore);
             inventory.loadNow();
+            companions.attachStore(new CompanionStore(pool), pool);
             this.summarizer = new MemorySummarizer(memory, brain, settings, getLogger(), this::runStorageWrite);
             if (shuttingDown.get()) {
                 memoryService.detach();
@@ -185,6 +202,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
                 inventory.applyLoaded();
                 syncTraitsFromBindings();
                 avatar.restoreIfNeeded();
+                companions.restoreOnline();
                 Bukkit.getScheduler().runTaskTimerAsynchronously(
                         this,
                         () -> storage.execute(() -> summarizer.tick()),
@@ -216,8 +234,14 @@ public final class Cit2AiPlugin extends JavaPlugin {
             }
             inventory.persist(true);
         }
+        if (companions != null) {
+            companions.shutdown();
+        }
         if (avatar != null) {
             avatar.shutdown();
+        }
+        if (chunkTickets != null) {
+            chunkTickets.releaseAll();
         }
         storageReady.set(false);
         memoryService.detach();
@@ -238,11 +262,15 @@ public final class Cit2AiPlugin extends JavaPlugin {
         reloadConfig();
         this.settings = PluginSettings.from(getConfig());
         this.avatarSettings = AvatarSettings.from(getConfig());
+        this.companionSettings = CompanionSettings.from(getConfig(), settings);
         if (avatar != null) {
             avatar.reload(avatarSettings);
         }
         if (inventory != null) {
             inventory.reload(AvatarInventorySettings.from(getConfig()));
+        }
+        if (companions != null) {
+            companions.reload(companionSettings);
         }
         if (avatarRest != null) {
             avatarRest.start(avatarSettings);
@@ -482,4 +510,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
     public AvatarSettings avatarSettings() { return avatarSettings; }
     public AvatarService avatar() { return avatar; }
     public AvatarInventoryService inventory() { return inventory; }
+    public CompanionSettings companionSettings() { return companionSettings; }
+    public CompanionService companions() { return companions; }
+    public PluginChunkTickets chunkTickets() { return chunkTickets; }
 }

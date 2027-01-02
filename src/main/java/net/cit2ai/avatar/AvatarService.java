@@ -12,9 +12,7 @@ import net.citizensnpcs.api.event.DespawnReason;
 import net.citizensnpcs.api.npc.NPC;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.World;
-import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
@@ -56,16 +54,9 @@ public final class AvatarService {
     private boolean ticketsHeld;
     private long motionEpoch;
     private boolean moveChunkReady;
-    private boolean catchUpPending;
-    private long catchUpRetryAfterMs;
     private String spawnedName;
     private String persistedName;
-    private CompanionMath.FollowStance followStance;
-    private Location lastFollowStand;
-    private int followRefreshCounter;
-    private final FollowStallWatch stallWatch = new FollowStallWatch();
-    private long lastFollowPathMs;
-    private long followPathIdleSinceMs;
+    private final NpcFollowRuntime followRuntime;
     private AvatarSkin currentSkin = AvatarSkin.defaults();
     private String companionName = "";
     private boolean lastSpawned;
@@ -82,10 +73,11 @@ public final class AvatarService {
         this.companionSettings = AvatarCompanionSettings.from(plugin.getConfig());
         this.abilities = new AvatarAbilities(companionSettings);
         this.events = new AvatarEventBus(companionSettings.eventBuffer());
-        this.tickets = new AvatarChunkTickets(plugin);
+        this.tickets = new AvatarChunkTickets(plugin.chunkTickets());
         this.worldGuard = new WorldGuardGuard(plugin.getLogger());
         this.snapshots = new SnapshotService(plugin, settings);
         this.currentSkin = settings.skin();
+        this.followRuntime = new NpcFollowRuntime(new FollowHost(), followTuning(false));
     }
 
     public void attachStore(AvatarStateStore store) {
@@ -97,6 +89,7 @@ public final class AvatarService {
         this.companionSettings = AvatarCompanionSettings.from(plugin.getConfig());
         this.abilities = new AvatarAbilities(companionSettings);
         snapshots.reload(settings);
+        followRuntime.reload(followTuning(companion));
     }
 
     public AvatarEventBus events() {
@@ -315,7 +308,7 @@ public final class AvatarService {
         if (npc != null) {
             npc.despawn(DespawnReason.PLUGIN);
         }
-        tickets.releaseAll();
+        tickets.releaseOwned();
         ticketsHeld = false;
         lastSpawned = false;
         spawnPending = false;
@@ -326,7 +319,7 @@ public final class AvatarService {
         followTarget = null;
         companionName = "";
         companionWaiting = false;
-        stallWatch.reset();
+        followRuntime.stop(npc);
         persist(false, false);
         return "Avatar despawned.";
     }
@@ -486,7 +479,9 @@ public final class AvatarService {
         AvatarJob job = jobs.start(new AvatarJob(AvatarJob.Kind.FOLLOW, player.getWorld().getName(),
                 player.getLocation().getX(), player.getLocation().getY(), player.getLocation().getZ(), player.getName()));
         npc.getNavigator().setPaused(false);
-        resetFollowMotion();
+        followRuntime.reload(followTuning(companionMode));
+        followRuntime.setFlying(false);
+        followRuntime.start(npc);
         tickFollow(npc);
         persistSoon();
         return job.summary();
@@ -650,7 +645,7 @@ public final class AvatarService {
                 "z", format(player.getLocation().getZ())
         ));
         if (npc != null) {
-            catchUp(npc, player);
+            followRuntime.catchUp(npc, player);
         }
     }
 
@@ -691,8 +686,7 @@ public final class AvatarService {
         }
         moveTarget = null;
         moveChunkReady = false;
-        catchUpPending = false;
-        resetFollowMotion();
+        followRuntime.stop(npc);
         jobs.cancelActive(reason == null ? "stopped" : reason);
         if (!applyingPlan) {
             persistSoon();
@@ -721,7 +715,7 @@ public final class AvatarService {
                 return;
             }
             if (ticketsHeld) {
-                tickets.releaseAll();
+                tickets.releaseOwned();
                 ticketsHeld = false;
             }
             return;
@@ -744,7 +738,7 @@ public final class AvatarService {
         if (AvatarPresence.holdChunkTickets(lastSpawned, settings.persist(), settings.keepLoaded(), active)) {
             holdTickets(location);
         } else if (ticketsHeld) {
-            tickets.releaseAll();
+            tickets.releaseOwned();
             ticketsHeld = false;
         }
         if (System.currentTimeMillis() - lastPersistMs > 15_000L) {
@@ -758,7 +752,7 @@ public final class AvatarService {
         if (npc != null) {
             npc.data().setPersistent(NPC.Metadata.KEEP_CHUNK_LOADED, false);
         }
-        tickets.releaseAll();
+        tickets.releaseOwned();
         ticketsHeld = false;
         snapshots.close();
     }
@@ -772,6 +766,10 @@ public final class AvatarService {
             return false;
         }
         return isAvatar(CitizensAPI.getNPCRegistry().getNPC(entity));
+    }
+
+    public String spokenName() {
+        return displayName(npc());
     }
 
     public NPC npc() {
@@ -902,8 +900,7 @@ public final class AvatarService {
             companion = false;
             followTarget = null;
             companionName = "";
-            stallWatch.reset();
-            npc.getNavigator().cancelNavigation();
+            followRuntime.stop(npc);
             if (job != null) {
                 job.transition(AvatarJob.Status.BLOCKED, "followed player left");
             }
@@ -917,252 +914,64 @@ public final class AvatarService {
             }
             return;
         }
-        boolean sameWorld = npc.getEntity().getWorld() == player.getWorld();
-        double distance = sameWorld ? npc.getEntity().getLocation().distance(player.getLocation()) : Double.MAX_VALUE;
-        followRefreshCounter++;
-        double catchUpDistance = companion
+        followRuntime.reload(followTuning(companion));
+        followRuntime.tick(npc, player);
+        markActive();
+    }
+
+    private NpcFollowRuntime.Tuning followTuning(boolean companionMode) {
+        double catchUp = companionMode
                 ? companionSettings.catchUpDistance()
                 : CompanionMath.followCatchUpDistance(
                         companionSettings.followCatchUpDistance(),
                         companionSettings.catchUpDistance()
                 );
-        CompanionMath.FollowStance next = CompanionMath.followStance(
-                distance,
-                sameWorld,
+        return new NpcFollowRuntime.Tuning(
                 companionSettings.spacing(),
-                catchUpDistance,
-                followStance
+                catchUp,
+                companionSettings.stallMs(),
+                settings.walkSpeed(),
+                settings.flySpeed(),
+                settings.arriveDistance(),
+                settings.followRefreshTicks(),
+                companionMode
         );
-        if (companion) {
-            applyCompanionStance(npc, player, next);
-        } else {
-            applyFollowStance(npc, player, next);
-        }
-        if (next != CompanionMath.FollowStance.CATCH_UP) {
-            recoverFollowStall(npc, player, distance, sameWorld);
-        }
-        markActive();
     }
 
-    private void applyCompanionStance(NPC npc, Player player, CompanionMath.FollowStance next) {
-        if (next == CompanionMath.FollowStance.CATCH_UP) {
-            followStance = next;
-            stallWatch.reset();
-            catchUp(npc, player);
-            return;
+    private final class FollowHost implements NpcFollowRuntime.Host {
+        @Override
+        public org.bukkit.plugin.Plugin plugin() {
+            return plugin;
         }
-        if (next == CompanionMath.FollowStance.HOLD) {
-            holdAndLook(npc, player);
-            followStance = next;
-            stallWatch.reset();
-            return;
-        }
-        boolean entering = followStance != next;
-        followStance = next;
-        if (next == CompanionMath.FollowStance.STEP_BACK && inDoorway(player.getLocation())) {
-            navigateToStand(npc, player, asideLocation(player), entering);
-            return;
-        }
-        navigateToStand(npc, player, standLocation(player), entering);
-    }
 
-    private void applyFollowStance(NPC npc, Player player, CompanionMath.FollowStance next) {
-        if (next == CompanionMath.FollowStance.CATCH_UP) {
-            followStance = next;
-            stallWatch.reset();
-            catchUp(npc, player);
-            return;
+        @Override
+        public NPC npc() {
+            return AvatarService.this.npc();
         }
-        if (next == CompanionMath.FollowStance.HOLD) {
-            holdAndLook(npc, player);
-            followStance = next;
-            stallWatch.reset();
-            return;
-        }
-        boolean entering = followStance != next;
-        followStance = next;
-        if (next == CompanionMath.FollowStance.STEP_BACK) {
-            if (inDoorway(player.getLocation())) {
-                navigateToStand(npc, player, asideLocation(player), entering);
-            } else {
-                navigateToStand(npc, player, standLocation(player), entering);
-            }
-            return;
-        }
-        navigateToPlayer(npc, player, entering);
-    }
 
-    private void holdAndLook(NPC npc, Player player) {
-        if (npc.getNavigator().isNavigating() || followStance != CompanionMath.FollowStance.HOLD) {
-            npc.getNavigator().cancelNavigation();
+        @Override
+        public WorldGuardGuard worldGuard() {
+            return worldGuard;
         }
-        npc.getNavigator().setPaused(true);
-        lookAtPlayer(npc, player);
-    }
 
-    private void navigateToStand(NPC npc, Player player, Location stand, boolean force) {
-        configureStandNavigator(npc, player);
-        CompanionMath.Point previous = lastFollowStand == null
-                ? null
-                : new CompanionMath.Point(lastFollowStand.getX(), lastFollowStand.getY(), lastFollowStand.getZ());
-        CompanionMath.Point next = new CompanionMath.Point(stand.getX(), stand.getY(), stand.getZ());
-        boolean moved = lastFollowStand == null
-                || lastFollowStand.getWorld() != stand.getWorld()
-                || CompanionMath.targetMoved(previous, next);
-        if (force || moved || (!npc.getNavigator().isNavigating() && followRefreshDue())) {
-            npc.getNavigator().setPaused(false);
-            npc.getNavigator().setTarget(stand);
-            lastFollowStand = stand.clone();
-            lastFollowPathMs = System.currentTimeMillis();
+        @Override
+        public void holdTickets(Location location) {
+            AvatarService.this.holdTickets(location);
         }
-    }
 
-    private void navigateToPlayer(NPC npc, Player player, boolean force) {
-        configureFollowNavigator(npc, player);
-        boolean targetingPlayer = npc.getNavigator().getEntityTarget() != null
-                && npc.getNavigator().getEntityTarget().getTarget() == player;
-        if (force || !targetingPlayer || (!npc.getNavigator().isNavigating() && followRefreshDue())) {
-            npc.getNavigator().setPaused(false);
-            npc.getNavigator().setTarget(player, false);
-            lastFollowPathMs = System.currentTimeMillis();
+        @Override
+        public void pinChunk(World world, int chunkX, int chunkZ) {
+            tickets.pinChunk(world, chunkX, chunkZ);
+            ticketsHeld = true;
         }
-        lastFollowStand = player.getLocation().clone();
-    }
 
-    private void configureFollowNavigator(NPC npc, Player player) {
-        applyFollowParameters(npc, player, CompanionMath.followMargin(companionSettings.spacing()));
-    }
+        @Override
+        public void unpinChunk(World world, int chunkX, int chunkZ) {
+            tickets.unpinChunk(world, chunkX, chunkZ);
+        }
 
-    private void configureStandNavigator(NPC npc, Player player) {
-        applyFollowParameters(npc, player, standMargin());
-    }
-
-    private void applyFollowParameters(NPC npc, Player player, double margin) {
-        NavigatorParameters parameters = npc.getNavigator().getDefaultParameters();
-        double safeMargin = Math.max(margin, 0.5);
-        parameters.distanceMargin(safeMargin);
-        parameters.pathDistanceMargin(safeMargin);
-        parameters.speedModifier(
-                CompanionMath.paceModifier(player.isSprinting(), flying, settings.walkSpeed(), settings.flySpeed())
-        );
-        parameters.range(256f);
-        parameters.destinationTeleportMargin(-1);
-    }
-
-    private double standMargin() {
-        return Math.max(settings.arriveDistance(), 0.5);
-    }
-
-    private void lookAtPlayer(NPC npc, Player player) {
-        if (player == null || npc.getEntity() == null) {
-            return;
-        }
-        npc.faceLocation(player.getEyeLocation());
-    }
-
-    private boolean followRefreshDue() {
-        int period = Math.max(1, settings.followRefreshTicks() / 5);
-        return followRefreshCounter % period == 0;
-    }
-
-    private void resetFollowMotion() {
-        followStance = null;
-        lastFollowStand = null;
-        followRefreshCounter = 0;
-        lastFollowPathMs = 0L;
-        followPathIdleSinceMs = 0L;
-        stallWatch.reset();
-    }
-
-    private void recoverFollowStall(NPC npc, Player player, double distance, boolean sameWorld) {
-        if (catchUpPending || followStance == CompanionMath.FollowStance.HOLD
-                || followStance == CompanionMath.FollowStance.CATCH_UP) {
-            return;
-        }
-        if (!sameWorld) {
-            stallWatch.reset();
-            catchUp(npc, player);
-            return;
-        }
-        Location avatarLoc = npc.getEntity().getLocation();
-        CompanionMath.Point avatar = new CompanionMath.Point(avatarLoc.getX(), avatarLoc.getY(), avatarLoc.getZ());
-        boolean stillFar = FollowStallWatch.stillFar(distance, companionSettings.spacing());
-        long now = System.currentTimeMillis();
-        boolean navigating = npc.getNavigator().isNavigating();
-        boolean paused = npc.getNavigator().isPaused();
-        if (!stillFar || navigating || paused) {
-            followPathIdleSinceMs = 0L;
-        } else if (followPathIdleSinceMs <= 0L) {
-            followPathIdleSinceMs = now;
-        }
-        long idleMs = followPathIdleSinceMs <= 0L ? 0L : now - followPathIdleSinceMs;
-        boolean pathFailed = stillFar && FollowStallWatch.pathFailed(navigating, paused, idleMs);
-        FollowStallWatch.Action action = stallWatch.update(
-                avatar,
-                distance,
-                stillFar,
-                pathFailed,
-                now,
-                companionSettings.stallMs()
-        );
-        if (action == FollowStallWatch.Action.NONE) {
-            return;
-        }
-        if (action == FollowStallWatch.Action.RETRY_PATH) {
-            retryFollowPath(npc, player);
-            return;
-        }
-        if (!catchUp(npc, player)) {
-            return;
-        }
-        plugin.getLogger().info("[avatar] follow stuck player=" + player.getName()
-                + " distance=" + format(distance) + "; catching up");
-        publish("follow_stuck", Map.of(
-                "player", player.getName(),
-                "mode", companion ? "companion" : "follow",
-                "world", player.getWorld().getName(),
-                "distance", format(distance)
-        ));
-        stallWatch.reset();
-    }
-
-    private void retryFollowPath(NPC npc, Player player) {
-        npc.getNavigator().cancelNavigation();
-        npc.getNavigator().setPaused(false);
-        lastFollowStand = null;
-        followPathIdleSinceMs = 0L;
-        if (companion || followStance == CompanionMath.FollowStance.STEP_BACK) {
-            Location stand = followStance == CompanionMath.FollowStance.STEP_BACK && inDoorway(player.getLocation())
-                    ? asideLocation(player)
-                    : standLocation(player);
-            navigateToStand(npc, player, stand, true);
-            return;
-        }
-        navigateToPlayer(npc, player, true);
-    }
-
-    private boolean catchUp(NPC npc, Player player) {
-        if (catchUpPending || System.currentTimeMillis() < catchUpRetryAfterMs) {
-            return false;
-        }
-        if (!worldGuard.allowed(player.getLocation())) {
-            return false;
-        }
-        Location dest = standLocation(player);
-        if (!worldGuard.allowed(dest)) {
-            return false;
-        }
-        catchUpPending = true;
-        holdTickets(dest);
-        loadChunkThen(dest, () -> {
-            catchUpPending = false;
-            NPC current = npc();
-            if (current == null || !current.isSpawned()) {
-                return;
-            }
-            teleportLoaded(current, dest);
-            applyLook(current, player.getLocation().getYaw(), 0f);
-            resetFollowMotion();
+        @Override
+        public void onCatchUp(Player player, Location dest) {
             publish("companion_catch_up", Map.of(
                     "player", player.getName(),
                     "world", dest.getWorld().getName(),
@@ -1170,62 +979,23 @@ public final class AvatarService {
                     "y", format(dest.getY()),
                     "z", format(dest.getZ())
             ));
-        }, () -> {
-            catchUpPending = false;
-            catchUpRetryAfterMs = System.currentTimeMillis() + 2000L;
-        }, jobs.active());
-        return true;
-    }
-
-    private Location standLocation(Player player) {
-        Location loc = player.getLocation();
-        CompanionMath.Point stand = CompanionMath.standBehind(
-                new CompanionMath.Point(loc.getX(), loc.getY(), loc.getZ()),
-                loc.getYaw(),
-                companionSettings.spacing()
-        );
-        Location target = new Location(loc.getWorld(), stand.x(), stand.y(), stand.z(), loc.getYaw(), 0f);
-        if (inDoorway(target) || inDoorway(loc)) {
-            CompanionMath.Point aside = CompanionMath.stepAside(
-                    new CompanionMath.Point(loc.getX(), loc.getY(), loc.getZ()),
-                    loc.getYaw(),
-                    1.6
-            );
-            target = new Location(loc.getWorld(), aside.x(), aside.y(), aside.z(), loc.getYaw(), 0f);
         }
-        return target;
-    }
 
-    private Location asideLocation(Player player) {
-        Location loc = player.getLocation();
-        CompanionMath.Point aside = CompanionMath.stepAside(
-                new CompanionMath.Point(loc.getX(), loc.getY(), loc.getZ()),
-                loc.getYaw(),
-                1.8
-        );
-        return new Location(loc.getWorld(), aside.x(), aside.y(), aside.z());
-    }
-
-    private boolean inDoorway(Location location) {
-        if (location == null || location.getWorld() == null) {
-            return false;
+        @Override
+        public void onStuck(Player player, double distance) {
+            plugin.getLogger().info("[avatar] follow stuck player=" + player.getName()
+                    + " distance=" + format(distance) + "; catching up");
+            publish("follow_stuck", Map.of(
+                    "player", player.getName(),
+                    "mode", companion ? "companion" : "follow",
+                    "world", player.getWorld().getName(),
+                    "distance", format(distance)
+            ));
         }
-        Block feet = location.getBlock();
-        Block head = feet.getRelative(0, 1, 0);
-        return isDoorLike(feet.getType()) || isDoorLike(head.getType())
-                || isDoorLike(feet.getRelative(1, 0, 0).getType())
-                || isDoorLike(feet.getRelative(-1, 0, 0).getType())
-                || isDoorLike(feet.getRelative(0, 0, 1).getType())
-                || isDoorLike(feet.getRelative(0, 0, -1).getType());
     }
 
-    private static boolean isDoorLike(Material material) {
-        if (material == null) {
-            return false;
-        }
-        String name = material.name();
-        return name.endsWith("_DOOR") || name.endsWith("_FENCE_GATE") || name.endsWith("_TRAPDOOR")
-                || name.equals("IRON_DOOR");
+    private double standMargin() {
+        return Math.max(settings.arriveDistance(), 0.5);
     }
 
     private void tickCompanionEvents(NPC npc) {
@@ -1415,7 +1185,7 @@ public final class AvatarService {
         Navigator navigator = npc.getNavigator();
         NavigatorParameters parameters = navigator.getDefaultParameters();
         parameters.stuckAction(null);
-        double margin = following && !companion && followStance != CompanionMath.FollowStance.STEP_BACK
+        double margin = following && !companion && followRuntime.stance() != CompanionMath.FollowStance.STEP_BACK
                 ? CompanionMath.followMargin(companionSettings.spacing())
                 : standMargin();
         parameters.distanceMargin(margin);
@@ -1848,7 +1618,8 @@ public final class AvatarService {
         lastCompanionWorld = player.getWorld().getName();
         lastCompanionLocation = player.getLocation().clone();
         npc.getNavigator().setPaused(false);
-        resetFollowMotion();
+        followRuntime.reload(followTuning(true));
+        followRuntime.start(npc);
         markActive();
         tickFollow(npc);
         persistSoon();

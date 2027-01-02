@@ -1,6 +1,6 @@
 # cit2ai
 
-`cit2ai` (Citizens-2-AI) is a Paper plugin that lets Citizens NPCs hold in-character conversations through a local Ollama server. NPCs remember players and world facts over time, and they can perform a small set of validated in-game actions. A separate assistant avatar can walk the server, follow a player in companion mode, and render camera snapshots for an external helper.
+`cit2ai` (Citizens-2-AI) is a Paper plugin that lets Citizens NPCs hold in-character conversations through a local Ollama server. NPCs remember players and world facts over time, and they can perform a small set of validated in-game actions. A separate assistant avatar can walk the server, follow a player in companion mode, and render camera snapshots for an external helper. An AI companion can follow its owner and talk through the same Ollama server.
 
 ## Requirements
 
@@ -38,10 +38,11 @@ Shared personality text lives in `plugins/cit2ai/personalities/`. Several NPCs c
 
 ## Personalities
 
-On first startup the plugin writes two example files:
+On first startup the plugin writes example files:
 
 - `plugins/cit2ai/personalities/blacksmith.txt`
 - `plugins/cit2ai/personalities/tavernkeeper.md`
+- `plugins/cit2ai/personalities/companion.md`
 
 Add or edit `.txt` and `.md` files in that folder. The personality name is the filename without the extension, so `blacksmith.txt` is assigned as `blacksmith`. `/cit2ai reload` reloads those files from disk without restarting the server.
 
@@ -162,6 +163,11 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai avatar equip <item name\|slot> [hand\|offhand\|head\|chest\|legs\|feet]` | Wear or hold an item from the avatar inventory |
 | `/cit2ai avatar unequip <slot>` | Return worn or held equipment to the avatar inventory |
 | `/ask [message]` | Address a message to the assistant avatar. Normal chat such as `Minecraft, ...` or `@Minecraft` also works. |
+| `/cit2ai companion summon [name]` | Summon an AI companion. It follows you and talks through Ollama. |
+| `/cit2ai companion dismiss` | Despawn and forget your companions. |
+| `/cit2ai companion rename <name>` | Rename your nearest companion. |
+| `/cit2ai companion list` | List persisted companions. Admin only. |
+| `/cit2ai companion give\|take\|inventory\|equip\|unequip` | Same inventory and equipment actions as the avatar, for your companion. |
 | `/cit2ai delaymsg [npc]` | Show NPC, personality, and resolved delay messages |
 | `/cit2ai delaymsg <npc> <message>` | Set the NPC considering override |
 | `/cit2ai delaymsg <npc> add [considering\|thinking\|fallback] <message>` | Append an NPC delay line |
@@ -191,6 +197,9 @@ Tab completion includes subcommands and personality filenames.
 | `cit2ai.avatar.take` | false | Take items back from the avatar. The companion player can take without this node |
 | `cit2ai.avatar.inventory` | true | View the avatar inventory |
 | `cit2ai.avatar.equip` | true | Ask the avatar to wear or hold items from its inventory |
+| `cit2ai.companion.use` | true | Summon, talk with, and manage your AI companion |
+| `cit2ai.companion.take` | false | Take items from a companion you do not own |
+| `cit2ai.companion.admin` | op | List companions |
 | `cit2ai.admin.trust` | op | Trust personality file hashes |
 | `cit2ai.admin.notify` | op | Receive alerts when a personality is refused or its hash changes |
 
@@ -273,6 +282,16 @@ Tab completion includes subcommands and personality filenames.
 | `avatar.inventory.give-list` | empty | Player names allowed when `who-can-give` is `list` |
 | `avatar.inventory.gui` | `true` | Open a read-only inventory view for players |
 | `avatar.inventory.llm-intent` | `true` | If keywords miss, let the local model choose only a fixed inventory action |
+| `companion.enabled` | `true` | Enable AI companions |
+| `companion.personality` | `companion` | Personality file stem for companion chat |
+| `companion.follow-distance` | `3.0` | Follow hold distance |
+| `companion.catch-up-distance` | `18.0` | Teleport catch-up distance |
+| `companion.max-per-player` | `1` | Companions allowed per player |
+| `companion.logout` | `despawn` | `despawn` or `park` when the owner logs out |
+| `companion.chat-radius` | `32.0` | How far nearby players can address a companion |
+| `companion.nearby-players` | `true` | Whether players other than the owner may talk to a companion |
+| `companion.ollama.base-url` | empty | Optional Ollama URL override; blank uses `ollama.base-url` |
+| `companion.ollama.chat-model` | empty | Optional chat model override; blank uses `ollama.chat-model` |
 
 Example MySQL settings for a shared `minecraft` database:
 
@@ -301,6 +320,10 @@ The avatar stays spawned when the companion player logs out and after a restart.
 `avatar.skin` defaults to `none`, which keeps a fixed skin independent of the NPC name. A player name such as `HammerHedd` fetches that account's signed Mojang profile skin and caches the texture in avatar state. `avatar.ask-radius` defaults to `32.0`; the companion target can address the avatar from anywhere.
 
 Full setup, command, REST, camera, and verification notes are in [docs/avatar-camera.md](docs/avatar-camera.md).
+
+## AI companion
+
+A companion is a player-owned Citizens NPC with the `cit2aicompanion` trait. It follows its owner with the same follow stance, stall recovery, and catch-up teleport as the avatar, including across worlds. Addressed chat is answered by Ollama with `plugins/cit2ai/personalities/companion.md` and a short conversation history. Inventory and equipment reuse the avatar inventory service. Commands, persistence, and config are in [docs/companion.md](docs/companion.md).
 
 ## Other plugins
 

@@ -8,7 +8,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.Optional;
 
-public final class AvatarInventoryStore {
+public final class AvatarInventoryStore implements InventoryBlobStore {
     private static final String ROW_ID = "default";
 
     private final DatabasePool pool;

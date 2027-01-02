@@ -10,17 +10,21 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class AvatarChunkTickets {
-    private final Plugin plugin;
+    private final PluginChunkTickets board;
     private final Set<Ticket> held = new HashSet<>();
     private final Set<Ticket> pinned = new HashSet<>();
 
     public AvatarChunkTickets(Plugin plugin) {
-        this.plugin = plugin;
+        this(new PluginChunkTickets(plugin));
+    }
+
+    public AvatarChunkTickets(PluginChunkTickets board) {
+        this.board = board;
     }
 
     public void update(World world, int blockX, int blockZ, int radius) {
         if (world == null) {
-            releaseAll();
+            releaseOwned();
             return;
         }
         int centerX = blockX >> 4;
@@ -35,16 +39,14 @@ public final class AvatarChunkTickets {
         while (iterator.hasNext()) {
             Ticket ticket = iterator.next();
             if (!wanted.contains(ticket) && !pinned.contains(ticket)) {
-                World ticketWorld = Bukkit.getWorld(ticket.world());
-                if (ticketWorld != null) {
-                    ticketWorld.removePluginChunkTicket(ticket.x(), ticket.z(), plugin);
-                }
+                board.release(ticket.world(), ticket.x(), ticket.z());
                 iterator.remove();
             }
         }
         for (Ticket ticket : wanted) {
             if (held.add(ticket)) {
-                world.addPluginChunkTicket(ticket.x(), ticket.z(), plugin);
+                World ticketWorld = world.getName().equals(ticket.world()) ? world : Bukkit.getWorld(ticket.world());
+                board.acquire(ticketWorld, ticket.x(), ticket.z());
             }
         }
     }
@@ -56,7 +58,7 @@ public final class AvatarChunkTickets {
         Ticket ticket = new Ticket(world.getName(), chunkX, chunkZ);
         pinned.add(ticket);
         if (held.add(ticket)) {
-            world.addPluginChunkTicket(chunkX, chunkZ, plugin);
+            board.acquire(world, chunkX, chunkZ);
         }
     }
 
@@ -68,15 +70,15 @@ public final class AvatarChunkTickets {
     }
 
     public void releaseAll() {
+        releaseOwned();
+    }
+
+    public void releaseOwned() {
         for (Ticket ticket : held) {
-            World world = Bukkit.getWorld(ticket.world());
-            if (world != null) {
-                world.removePluginChunkTicket(ticket.x(), ticket.z(), plugin);
-            }
+            board.release(ticket.world(), ticket.x(), ticket.z());
         }
         held.clear();
         pinned.clear();
-        plugin.getServer().getWorlds().forEach(world -> world.removePluginChunkTickets(plugin));
     }
 
     public int heldCount() {

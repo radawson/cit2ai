@@ -9,7 +9,7 @@ softdepend: [WorldGuard]
 commands:
   cit2ai:
     description: Create, assign, and manage conversational Citizens NPCs.
-    usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status|avatar|delaymsg|persona>
+    usage: /cit2ai <create|assign|personality|personalities|attach|detach|reload|list|inspect|memory|status|avatar|companion|delaymsg|persona>
     permission: cit2ai.use
   talk:
     description: Start or continue a conversation with a nearby cit2ai NPC.
@@ -41,6 +41,15 @@ permissions:
   cit2ai.avatar.equip:
     description: Ask the assistant avatar to wear or hold items from its inventory.
     default: true
+  cit2ai.companion.use:
+    description: Summon, talk with, and manage your AI companion.
+    default: true
+  cit2ai.companion.take:
+    description: Take items from a companion you do not own.
+    default: false
+  cit2ai.companion.admin:
+    description: List companions and administer companion settings.
+    default: op
   cit2ai.avatar.ability.fight:
     description: Reserved for a later optional combat ability.
     default: false
@@ -57,6 +66,7 @@ permissions:
       cit2ai.admin.memory: true
       cit2ai.admin.inspect: true
       cit2ai.admin.avatar: true
+      cit2ai.companion.admin: true
       cit2ai.admin.trust: true
       cit2ai.admin.notify: true
   cit2ai.admin.avatar:
