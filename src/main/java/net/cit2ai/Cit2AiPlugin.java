@@ -5,6 +5,7 @@ import net.cit2ai.api.AiBrainProvider;
 import net.cit2ai.api.MemoryStore;
 import net.cit2ai.api.NpcActionExecutor;
 import net.cit2ai.avatar.AvatarInventoryService;
+import net.cit2ai.avatar.PluginChunkTickets;
 import net.cit2ai.avatar.AvatarInventorySettings;
 import net.cit2ai.avatar.AvatarInventoryStore;
 import net.cit2ai.avatar.AvatarRestServer;
@@ -90,6 +91,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
     private AvatarRestServer avatarRest;
     private CompanionSettings companionSettings;
     private CompanionService companions;
+    private PluginChunkTickets chunkTickets;
     private final AtomicBoolean storageReady = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private final List<String> pendingPersonalityAlerts = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -124,6 +126,7 @@ public final class Cit2AiPlugin extends JavaPlugin {
         this.motion = new NpcMotionController(settings);
         this.actions = new SafeNpcActionExecutor(this);
         this.conversations = new ConversationService(this);
+        this.chunkTickets = new PluginChunkTickets(this);
         this.avatar = new AvatarService(this, avatarSettings);
         this.inventory = new AvatarInventoryService(this, AvatarInventorySettings.from(getConfig()));
         this.companions = new CompanionService(this, companionSettings);
@@ -236,6 +239,9 @@ public final class Cit2AiPlugin extends JavaPlugin {
         }
         if (avatar != null) {
             avatar.shutdown();
+        }
+        if (chunkTickets != null) {
+            chunkTickets.releaseAll();
         }
         storageReady.set(false);
         memoryService.detach();
@@ -506,4 +512,5 @@ public final class Cit2AiPlugin extends JavaPlugin {
     public AvatarInventoryService inventory() { return inventory; }
     public CompanionSettings companionSettings() { return companionSettings; }
     public CompanionService companions() { return companions; }
+    public PluginChunkTickets chunkTickets() { return chunkTickets; }
 }

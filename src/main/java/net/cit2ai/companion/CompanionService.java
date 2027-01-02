@@ -20,7 +20,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -31,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class CompanionService {
     private final Cit2AiPlugin plugin;
@@ -39,6 +40,9 @@ public final class CompanionService {
     private CompanionStore store;
     private DatabasePoolHolder poolHolder;
     private final Map<UUID, LiveCompanion> live = new ConcurrentHashMap<>();
+    private final Map<UUID, CompanionRecord> saved = new ConcurrentHashMap<>();
+    private final Map<UUID, AtomicLong> ownerEpoch = new ConcurrentHashMap<>();
+    private final AtomicBoolean cacheReady = new AtomicBoolean(false);
     private OllamaClient overrideClient;
 
     public CompanionService(Cit2AiPlugin plugin, CompanionSettings settings) {
@@ -68,18 +72,25 @@ public final class CompanionService {
 
     public void restoreOnline() {
         if (!settings.enabled() || store == null) {
+            cacheReady.set(true);
             return;
         }
         plugin.storageCall(store::loadAll).whenComplete((records, error) -> Bukkit.getScheduler().runTask(plugin, () -> {
             if (error != null || records == null) {
+                cacheReady.set(true);
                 return;
             }
+            saved.clear();
+            for (CompanionRecord record : records) {
+                saved.put(record.companionId(), record);
+            }
+            cacheReady.set(true);
             for (CompanionRecord record : records) {
                 Player owner = Bukkit.getPlayer(record.ownerId());
                 if (owner != null && owner.isOnline()) {
-                    onOwnerJoin(owner, record);
+                    restoreForOwner(owner, record, epochOf(record.ownerId()));
                 } else if (record.parked() && record.spawned()) {
-                    spawnFromRecord(record, parkedLocation(record), true);
+                    spawnParked(record);
                 }
             }
         }));
@@ -92,27 +103,29 @@ public final class CompanionService {
         if (owner == null || !owner.isOnline()) {
             return "Only an online player can summon a companion.";
         }
-        if (!plugin.storageReady() || store == null) {
+        if (!plugin.storageReady() || store == null || !cacheReady.get()) {
             return "cit2ai storage is still starting. Try again in a moment.";
         }
-        LiveCompanion existing = live.get(owner.getUniqueId());
-        CompanionRecord saved = existing == null ? loadNow(owner.getUniqueId()) : existing.record;
-        int count = saved == null && existing == null ? 0 : 1;
-        if (!CompanionLifecycle.canSummon(count, settings.maxPerPlayer()) && (existing == null || !existing.spawned())) {
-            if (saved != null && !saved.spawned()) {
-                return respawnExisting(owner, saved);
+        List<CompanionRecord> owned = ownedRecords(owner.getUniqueId());
+        CompanionRecord despawned = firstDespawned(owned);
+        if (despawned != null && !CompanionLifecycle.canSummon(owned.size(), settings.maxPerPlayer())) {
+            return respawnExisting(owner, despawned);
+        }
+        if (!CompanionLifecycle.canSummon(owned.size(), settings.maxPerPlayer())) {
+            LiveCompanion existing = nearestOwned(owner);
+            if (existing != null && existing.spawned()) {
+                return existing.record.name() + " is already with you.";
             }
-        }
-        if (existing != null && existing.spawned()) {
-            return existing.record.name() + " is already with you.";
-        }
-        if (saved != null) {
-            return respawnExisting(owner, saved);
-        }
-        if (!CompanionLifecycle.canSummon(0, settings.maxPerPlayer())) {
+            if (!owned.isEmpty()) {
+                return respawnExisting(owner, owned.getFirst());
+            }
             return "You already have the maximum number of companions.";
         }
-        String name = requestedName == null || requestedName.isBlank() ? settings.defaultName() : requestedName.trim();
+        String name = CompanionNames.normalize(requestedName, settings.defaultName());
+        String rejected = CompanionNames.rejectReason(name, avatarName());
+        if (rejected != null) {
+            return rejected;
+        }
         Location stand = standBeside(owner);
         if (!worldGuard.allowed(stand)) {
             return "WorldGuard blocked the companion from entering that location.";
@@ -121,6 +134,7 @@ public final class CompanionService {
         npc.getOrAddTrait(CompanionTrait.class);
         applySafety(npc);
         CompanionRecord record = new CompanionRecord(
+                UUID.randomUUID(),
                 owner.getUniqueId(),
                 npc.getUniqueId(),
                 npc.getId(),
@@ -136,7 +150,8 @@ public final class CompanionService {
                 System.currentTimeMillis()
         );
         LiveCompanion companion = createLive(record);
-        live.put(owner.getUniqueId(), companion);
+        live.put(record.companionId(), companion);
+        saved.put(record.companionId(), record);
         spawnNpc(npc, stand);
         companion.follow.start(npc);
         persist(companion);
@@ -147,29 +162,32 @@ public final class CompanionService {
         if (owner == null) {
             return "Only players can dismiss a companion.";
         }
-        LiveCompanion companion = live.remove(owner.getUniqueId());
-        CompanionRecord record = companion == null ? loadNow(owner.getUniqueId()) : companion.record;
-        if (record == null) {
+        bumpEpoch(owner.getUniqueId());
+        List<CompanionRecord> owned = ownedRecords(owner.getUniqueId());
+        if (owned.isEmpty()) {
             return "You do not have a companion.";
         }
-        if (companion != null) {
-            companion.inventory.captureFromNpc(companion.npc());
-            despawnNpc(companion.npc());
-            companion.tickets.releaseOwned();
-        } else if (record.npcId() != null) {
-            NPC npc = CitizensAPI.getNPCRegistry().getByUniqueId(record.npcId());
-            despawnNpc(npc);
-            if (npc != null) {
-                CitizensAPI.getNPCRegistry().deregister(npc);
+        for (CompanionRecord record : owned) {
+            LiveCompanion companion = live.remove(record.companionId());
+            saved.remove(record.companionId());
+            if (companion != null) {
+                companion.inventory.captureFromNpc(companion.npc());
+                removeNpc(companion.npc());
+                companion.tickets.releaseOwned();
+            } else if (record.npcId() != null) {
+                removeNpc(CitizensAPI.getNPCRegistry().getByUniqueId(record.npcId()));
             }
+            UUID companionId = record.companionId();
+            plugin.storageRunLogged("delete companion", () -> {
+                store.delete(companionId);
+                if (poolHolder != null) {
+                    new CompanionInventoryStore(poolHolder.pool, companionId).delete();
+                }
+            });
         }
-        plugin.storageRunLogged("delete companion", () -> {
-            store.delete(owner.getUniqueId());
-            if (poolHolder != null) {
-                new CompanionInventoryStore(poolHolder.pool, owner.getUniqueId()).delete();
-            }
-        });
-        return record.name() + " has been dismissed.";
+        return owned.size() == 1
+                ? owned.getFirst().name() + " has been dismissed."
+                : "Your companions have been dismissed.";
     }
 
     public String rename(Player owner, String name) {
@@ -179,11 +197,15 @@ public final class CompanionService {
         if (name == null || name.isBlank()) {
             return "Usage: /cit2ai companion rename <name>";
         }
-        LiveCompanion companion = live.get(owner.getUniqueId());
+        LiveCompanion companion = nearestOwned(owner);
         if (companion == null) {
             return "You do not have a companion.";
         }
-        String trimmed = name.trim();
+        String trimmed = CompanionNames.normalize(name, companion.record.name());
+        String rejected = CompanionNames.rejectReason(trimmed, avatarName());
+        if (rejected != null) {
+            return rejected;
+        }
         NPC npc = companion.npc();
         if (npc != null) {
             npc.setName(trimmed);
@@ -209,7 +231,7 @@ public final class CompanionService {
     }
 
     public AvatarInventoryService inventoryFor(Player player) {
-        LiveCompanion companion = companionFor(player);
+        LiveCompanion companion = nearestOwned(player);
         return companion == null ? null : companion.inventory;
     }
 
@@ -217,7 +239,13 @@ public final class CompanionService {
         if (!settings.enabled() || player == null) {
             return false;
         }
+        if (!player.hasPermission("cit2ai.companion.use") && !player.hasPermission("cit2ai.companion.admin")) {
+            return false;
+        }
         if (AvatarChatAddressing.isServerBroadcastCommand(rawMessage)) {
+            return false;
+        }
+        if (plugin.avatar() != null && AvatarChatAddressing.addressedToAvatar(rawMessage, plugin.avatar().spokenName())) {
             return false;
         }
         LiveCompanion companion = findAddressed(player, rawMessage);
@@ -243,6 +271,9 @@ public final class CompanionService {
         if (player == null || clicked == null) {
             return;
         }
+        if (!player.hasPermission("cit2ai.companion.use") && !player.hasPermission("cit2ai.companion.admin")) {
+            return;
+        }
         NPC npc = CitizensAPI.getNPCRegistry().getNPC(clicked);
         LiveCompanion companion = liveForNpc(npc);
         if (companion == null) {
@@ -251,8 +282,10 @@ public final class CompanionService {
         onAddressedChat(player, companion.record.name() + ", hello");
     }
 
-    public boolean giveHeld(Player player, boolean sneaking) {
-        LiveCompanion companion = nearestOwnedOrNearby(player);
+    public boolean giveHeld(Player player, boolean sneaking, Entity clicked) {
+        LiveCompanion companion = clicked == null ? nearestOwned(player) : liveForNpc(
+                CitizensAPI.getNPCRegistry().isNPC(clicked) ? CitizensAPI.getNPCRegistry().getNPC(clicked) : null
+        );
         if (companion == null) {
             return false;
         }
@@ -264,53 +297,52 @@ public final class CompanionService {
         if (player == null) {
             return;
         }
-        LiveCompanion companion = live.get(player.getUniqueId());
-        if (companion == null) {
-            return;
-        }
-        CompanionLifecycle.LogoutAction action = CompanionLifecycle.onLogout(
-                companion.spawned(),
-                settings.logoutBehavior()
-        );
-        companion.inventory.captureFromNpc(companion.npc());
-        companion.inventory.persist(false);
-        if (action == CompanionLifecycle.LogoutAction.DESPAWN) {
-            companion.follow.stop(companion.npc());
-            despawnNpc(companion.npc());
-            companion.tickets.releaseOwned();
-            companion.record = companion.record.withSpawned(false, false);
-            persist(companion);
-            live.remove(player.getUniqueId());
-            return;
-        }
-        if (action == CompanionLifecycle.LogoutAction.PARK) {
-            companion.follow.pauseWaiting(companion.npc());
-            companion.record = companion.record.withSpawned(true, true);
-            persist(companion);
+        for (LiveCompanion companion : ownedLive(player.getUniqueId())) {
+            CompanionLifecycle.LogoutAction action = CompanionLifecycle.onLogout(
+                    companion.spawned(),
+                    settings.logoutBehavior()
+            );
+            companion.inventory.captureFromNpc(companion.npc());
+            companion.inventory.persist(false);
+            if (action == CompanionLifecycle.LogoutAction.DESPAWN) {
+                companion.follow.stop(companion.npc());
+                despawnNpc(companion.npc());
+                companion.tickets.releaseOwned();
+                companion.record = companion.record.withSpawned(false, false);
+                persist(companion);
+                live.remove(companion.record.companionId());
+                continue;
+            }
+            if (action == CompanionLifecycle.LogoutAction.PARK) {
+                companion.follow.pauseWaiting(companion.npc());
+                companion.record = companion.record.withSpawned(true, true);
+                persist(companion);
+            }
         }
     }
 
     public void onOwnerJoin(Player player) {
-        if (player == null || store == null) {
+        if (player == null || !cacheReady.get()) {
             return;
         }
-        plugin.storageCall(() -> store.load(player.getUniqueId())).whenComplete((record, error) ->
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    if (error != null || record == null || record.isEmpty()) {
-                        return;
-                    }
-                    onOwnerJoin(player, record.get());
-                }));
+        long epoch = epochOf(player.getUniqueId());
+        for (CompanionRecord record : ownedRecords(player.getUniqueId())) {
+            restoreForOwner(player, record, epoch);
+        }
     }
 
     public void onOwnerWorldChange(Player player) {
-        LiveCompanion companion = live.get(player.getUniqueId());
-        if (companion == null || !companion.spawned()) {
+        if (player == null) {
             return;
         }
-        NPC npc = companion.npc();
-        if (npc != null) {
-            companion.follow.catchUp(npc, player);
+        for (LiveCompanion companion : ownedLive(player.getUniqueId())) {
+            if (!companion.spawned()) {
+                continue;
+            }
+            NPC npc = companion.npc();
+            if (npc != null) {
+                companion.follow.catchUp(npc, player);
+            }
         }
     }
 
@@ -318,10 +350,15 @@ public final class CompanionService {
         if (!settings.enabled()) {
             return;
         }
+        retryParked();
         for (LiveCompanion companion : live.values()) {
             NPC npc = companion.npc();
             Player owner = Bukkit.getPlayer(companion.record.ownerId());
             if (npc == null || !npc.isSpawned() || npc.getEntity() == null) {
+                if (companion.record.parked()) {
+                    spawnParked(companion.record);
+                    continue;
+                }
                 if (companion.record.spawned() && owner != null && owner.isOnline()) {
                     spawnNpc(npc == null ? recreate(companion) : npc, standBeside(owner));
                 }
@@ -396,15 +433,21 @@ public final class CompanionService {
         }
     }
 
-    private void onOwnerJoin(Player player, CompanionRecord record) {
+    private void restoreForOwner(Player player, CompanionRecord record, long epoch) {
+        if (player == null || record == null || epochOf(player.getUniqueId()) != epoch) {
+            return;
+        }
+        if (!saved.containsKey(record.companionId())) {
+            return;
+        }
         CompanionLifecycle.LoginAction action = CompanionLifecycle.onLogin(true, record.spawned(), record.parked());
         if (action == CompanionLifecycle.LoginAction.NONE) {
             return;
         }
-        LiveCompanion companion = live.get(player.getUniqueId());
+        LiveCompanion companion = live.get(record.companionId());
         if (companion == null) {
             companion = createLive(record);
-            live.put(player.getUniqueId(), companion);
+            live.put(record.companionId(), companion);
         }
         Location stand = standBeside(player);
         if (action == CompanionLifecycle.LoginAction.RESPAWN || companion.npc() == null || !companion.npc().isSpawned()) {
@@ -423,11 +466,11 @@ public final class CompanionService {
         persist(companion);
     }
 
-    private String respawnExisting(Player owner, CompanionRecord saved) {
-        LiveCompanion companion = live.get(owner.getUniqueId());
+    private String respawnExisting(Player owner, CompanionRecord savedRecord) {
+        LiveCompanion companion = live.get(savedRecord.companionId());
         if (companion == null) {
-            companion = createLive(saved);
-            live.put(owner.getUniqueId(), companion);
+            companion = createLive(savedRecord);
+            live.put(savedRecord.companionId(), companion);
         }
         NPC npc = companion.npc();
         if (npc == null) {
@@ -450,8 +493,7 @@ public final class CompanionService {
             return;
         }
         companion.generating = true;
-        UUID npcId = companion.record.npcId() == null ? companion.record.ownerId() : companion.record.npcId();
-        companion.memory.append(npcId, player.getUniqueId(), "user", text);
+        UUID npcId = companion.record.npcId() == null ? companion.record.companionId() : companion.record.npcId();
         String personality = personalityText();
         PluginSettings chatSettings = plugin.settings().withOllama(settings.ollamaBaseUrl(), settings.chatModel());
         List<OllamaClient.ChatMessage> messages = CompanionPrompt.build(
@@ -464,6 +506,7 @@ public final class CompanionService {
                 chatSettings,
                 plugin.promptGuard()
         );
+        companion.memory.append(npcId, player.getUniqueId(), "user", text);
         OllamaClient client = overrideClient == null ? plugin.brain().client() : overrideClient;
         plugin.brain().queue().submit(() -> client.chatPlain(messages)).whenComplete((raw, error) ->
                 Bukkit.getScheduler().runTask(plugin, () -> {
@@ -503,9 +546,15 @@ public final class CompanionService {
     }
 
     private LiveCompanion findAddressed(Player player, String rawMessage) {
-        LiveCompanion owned = live.get(player.getUniqueId());
-        if (owned != null && CompanionChat.addressed(rawMessage, owned.record.name())) {
-            return owned;
+        LiveCompanion ownedMatch = null;
+        for (LiveCompanion companion : ownedLive(player.getUniqueId())) {
+            if (CompanionChat.addressed(rawMessage, companion.record.name())) {
+                ownedMatch = companion;
+                break;
+            }
+        }
+        if (ownedMatch != null) {
+            return ownedMatch;
         }
         LiveCompanion closest = null;
         double best = Double.MAX_VALUE;
@@ -540,37 +589,25 @@ public final class CompanionService {
         return CompanionChat.canHear(owner, settings.nearbyPlayersCanTalk(), sameWorld, distance, settings.chatRadius());
     }
 
-    private LiveCompanion companionFor(Player player) {
+    private LiveCompanion nearestOwned(Player player) {
         if (player == null) {
             return null;
-        }
-        LiveCompanion owned = live.get(player.getUniqueId());
-        if (owned != null) {
-            return owned;
-        }
-        return nearestOwnedOrNearby(player);
-    }
-
-    private LiveCompanion nearestOwnedOrNearby(Player player) {
-        if (player == null) {
-            return null;
-        }
-        LiveCompanion owned = live.get(player.getUniqueId());
-        if (owned != null && owned.spawned()) {
-            return owned;
         }
         LiveCompanion closest = null;
         double best = Double.MAX_VALUE;
-        for (LiveCompanion companion : live.values()) {
+        for (LiveCompanion companion : ownedLive(player.getUniqueId())) {
             NPC npc = companion.npc();
             if (npc == null || !npc.isSpawned() || npc.getEntity() == null) {
+                if (closest == null) {
+                    closest = companion;
+                }
                 continue;
             }
             if (npc.getEntity().getWorld() != player.getWorld()) {
                 continue;
             }
             double distance = player.getLocation().distance(npc.getEntity().getLocation());
-            if (distance <= 8.0 && distance < best) {
+            if (distance < best) {
                 best = distance;
                 closest = companion;
             }
@@ -578,10 +615,45 @@ public final class CompanionService {
         return closest;
     }
 
+    private List<LiveCompanion> ownedLive(UUID ownerId) {
+        List<LiveCompanion> owned = new ArrayList<>();
+        for (LiveCompanion companion : live.values()) {
+            if (companion.record.ownerId().equals(ownerId)) {
+                owned.add(companion);
+            }
+        }
+        return owned;
+    }
+
+    private List<CompanionRecord> ownedRecords(UUID ownerId) {
+        List<CompanionRecord> owned = new ArrayList<>();
+        for (CompanionRecord record : saved.values()) {
+            if (record.ownerId().equals(ownerId)) {
+                owned.add(record);
+            }
+        }
+        for (LiveCompanion companion : live.values()) {
+            if (companion.record.ownerId().equals(ownerId) && owned.stream().noneMatch(record -> record.companionId().equals(companion.record.companionId()))) {
+                owned.add(companion.record);
+            }
+        }
+        return owned;
+    }
+
+    private CompanionRecord firstDespawned(List<CompanionRecord> owned) {
+        for (CompanionRecord record : owned) {
+            LiveCompanion liveCompanion = live.get(record.companionId());
+            if (liveCompanion == null || !liveCompanion.spawned()) {
+                return record;
+            }
+        }
+        return null;
+    }
+
     private LiveCompanion createLive(CompanionRecord record) {
         CompanionInventoryStore inventoryStore = poolHolder == null
                 ? null
-                : new CompanionInventoryStore(poolHolder.pool, record.ownerId());
+                : new CompanionInventoryStore(poolHolder.pool, record.companionId());
         LiveCompanion companion = new LiveCompanion(record);
         companion.inventory = new AvatarInventoryService(
                 plugin,
@@ -590,8 +662,7 @@ public final class CompanionService {
         );
         if (inventoryStore != null) {
             companion.inventory.attachStore(inventoryStore);
-            companion.inventory.loadNow();
-            companion.inventory.applyLoaded();
+            companion.inventory.loadAsync();
         }
         companion.follow = new NpcFollowRuntime(new FollowHost(companion), followTuning());
         companion.memory = new CompanionMemory(settings.maxHistoryTurns());
@@ -607,37 +678,41 @@ public final class CompanionService {
         NPC npc = CitizensAPI.getNPCRegistry().createNPC(EntityType.PLAYER, companion.record.name());
         npc.getOrAddTrait(CompanionTrait.class);
         applySafety(npc);
-        companion.record = new CompanionRecord(
-                companion.record.ownerId(),
-                npc.getUniqueId(),
-                npc.getId(),
-                companion.record.name(),
-                companion.record.world(),
-                companion.record.x(),
-                companion.record.y(),
-                companion.record.z(),
-                companion.record.yaw(),
-                companion.record.pitch(),
-                companion.record.spawned(),
-                companion.record.parked(),
-                System.currentTimeMillis()
-        );
+        companion.record = companion.record.withNpc(npc.getUniqueId(), npc.getId());
         return npc;
     }
 
-    private void spawnFromRecord(CompanionRecord record, Location location, boolean parked) {
-        LiveCompanion companion = createLive(record);
-        live.put(record.ownerId(), companion);
+    private void spawnParked(CompanionRecord record) {
+        Location location = parkedLocation(record);
+        if (location == null) {
+            return;
+        }
+        LiveCompanion companion = live.get(record.companionId());
+        if (companion == null) {
+            companion = createLive(record);
+            live.put(record.companionId(), companion);
+        }
         NPC npc = companion.npc();
         if (npc == null) {
             npc = recreate(companion);
         }
-        if (location != null) {
-            spawnNpc(npc, location);
-        }
-        companion.record = companion.record.withSpawned(true, parked);
-        if (parked) {
-            companion.follow.pauseWaiting(npc);
+        spawnNpc(npc, location);
+        companion.record = companion.record.withSpawned(true, true);
+        companion.follow.pauseWaiting(npc);
+    }
+
+    private void retryParked() {
+        for (CompanionRecord record : saved.values()) {
+            if (record.parked() && record.spawned()) {
+                Player owner = Bukkit.getPlayer(record.ownerId());
+                if (owner != null && owner.isOnline()) {
+                    continue;
+                }
+                LiveCompanion companion = live.get(record.companionId());
+                if (companion == null || !companion.spawned()) {
+                    spawnParked(record);
+                }
+            }
         }
     }
 
@@ -657,6 +732,13 @@ public final class CompanionService {
     private void despawnNpc(NPC npc) {
         if (npc != null && npc.isSpawned()) {
             npc.despawn(DespawnReason.PLUGIN);
+        }
+    }
+
+    private void removeNpc(NPC npc) {
+        despawnNpc(npc);
+        if (npc != null) {
+            CitizensAPI.getNPCRegistry().deregister(npc);
         }
     }
 
@@ -684,7 +766,6 @@ public final class CompanionService {
     }
 
     private Location standBeside(Player owner) {
-        Location loc = owner.getLocation();
         NpcFollowRuntime runtime = new NpcFollowRuntime(new FollowHost(null), followTuning());
         return runtime.standLocation(owner);
     }
@@ -727,16 +808,8 @@ public final class CompanionService {
         return name == null ? "your companion" : name;
     }
 
-    private CompanionRecord loadNow(UUID ownerId) {
-        if (store == null) {
-            return null;
-        }
-        try {
-            return store.load(ownerId).orElse(null);
-        } catch (RuntimeException ex) {
-            plugin.getLogger().warning("Unable to load companion: " + ex.getMessage());
-            return null;
-        }
+    private String avatarName() {
+        return plugin.avatar() == null ? "" : plugin.avatar().spokenName();
     }
 
     private void persist(LiveCompanion companion) {
@@ -745,6 +818,7 @@ public final class CompanionService {
         }
         CompanionRecord snapshot = snapshot(companion);
         companion.record = snapshot;
+        saved.put(snapshot.companionId(), snapshot);
         plugin.storageRunLogged("save companion", () -> store.save(snapshot));
     }
 
@@ -752,7 +826,10 @@ public final class CompanionService {
         if (store == null || companion == null) {
             return;
         }
-        store.save(snapshot(companion));
+        CompanionRecord snapshot = snapshot(companion);
+        companion.record = snapshot;
+        saved.put(snapshot.companionId(), snapshot);
+        store.save(snapshot);
     }
 
     private CompanionRecord snapshot(LiveCompanion companion) {
@@ -779,6 +856,14 @@ public final class CompanionService {
         } else {
             this.overrideClient = null;
         }
+    }
+
+    private long epochOf(UUID ownerId) {
+        return ownerEpoch.computeIfAbsent(ownerId, ignored -> new AtomicLong()).get();
+    }
+
+    private void bumpEpoch(UUID ownerId) {
+        ownerEpoch.computeIfAbsent(ownerId, ignored -> new AtomicLong()).incrementAndGet();
     }
 
     public static final class LiveCompanion {
@@ -913,7 +998,7 @@ public final class CompanionService {
         private final AvatarChunkTickets tickets;
 
         private CompanionTickets(Cit2AiPlugin plugin) {
-            this.tickets = new AvatarChunkTickets(plugin);
+            this.tickets = new AvatarChunkTickets(plugin.chunkTickets());
         }
 
         private void update(Location location) {
@@ -932,7 +1017,7 @@ public final class CompanionService {
         }
 
         private void releaseOwned() {
-            tickets.releaseAll();
+            tickets.releaseOwned();
         }
     }
 }

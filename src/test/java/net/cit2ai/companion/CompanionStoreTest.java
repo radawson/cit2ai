@@ -25,6 +25,7 @@ class CompanionStoreTest {
     void sqliteRoundTripHonorsPrefixAndKeepsInventory() {
         DatabaseSettings settings = DatabaseSettings.sqlite("memory.db", "cit2ai_");
         UUID owner = UUID.randomUUID();
+        UUID companionId = UUID.randomUUID();
         UUID npc = UUID.randomUUID();
         byte[] bread = "bread-pdc".getBytes(StandardCharsets.UTF_8);
         try (DatabasePool pool = DatabasePool.open(settings, tempDir)) {
@@ -33,23 +34,42 @@ class CompanionStoreTest {
             assertEquals("cit2ai_companion_inventory", pool.tables().companionInventory());
             CompanionStore store = new CompanionStore(pool);
             store.save(new CompanionRecord(
-                    owner, npc, 12, "Scout", "world", 1.5, 64.0, -2.5, 90f, 0f, true, false, 99L
+                    companionId, owner, npc, 12, "Scout", "world", 1.5, 64.0, -2.5, 90f, 0f, true, false, 99L
             ));
-            CompanionRecord loaded = store.load(owner).orElseThrow();
+            CompanionRecord loaded = store.load(companionId).orElseThrow();
             assertEquals(npc, loaded.npcId());
             assertEquals("Scout", loaded.name());
             assertEquals(12, loaded.npcNumericId());
             assertTrue(loaded.spawned());
-            CompanionInventoryStore inventory = new CompanionInventoryStore(pool, owner);
+            CompanionInventoryStore inventory = new CompanionInventoryStore(pool, companionId);
             inventory.save(new AvatarInventoryCodec.Snapshot(
                     List.of(new AvatarInventoryCodec.StoredItem(1, "", bread)),
                     Map.of()
             ));
             assertArrayEquals(bread, inventory.load().orElseThrow().storage().getFirst().payload());
-            store.delete(owner);
+            store.delete(companionId);
             inventory.delete();
-            assertTrue(store.load(owner).isEmpty());
+            assertTrue(store.load(companionId).isEmpty());
             assertTrue(inventory.load().isEmpty());
+        }
+    }
+
+    @Test
+    void oneOwnerCanKeepMoreThanOneCompanion() {
+        DatabaseSettings settings = DatabaseSettings.sqlite("many.db", "cit2ai_");
+        UUID owner = UUID.randomUUID();
+        try (DatabasePool pool = DatabasePool.open(settings, tempDir)) {
+            SchemaInstaller.install(pool);
+            CompanionStore store = new CompanionStore(pool);
+            store.save(new CompanionRecord(
+                    UUID.randomUUID(), owner, UUID.randomUUID(), 1, "Scout", "world", 0, 64, 0, 0f, 0f, true, false, 1L
+            ));
+            store.save(new CompanionRecord(
+                    UUID.randomUUID(), owner, UUID.randomUUID(), 2, "Wren", "world", 1, 64, 1, 0f, 0f, true, false, 2L
+            ));
+            assertEquals(2, store.loadByOwner(owner).size());
+            store.deleteByOwner(owner);
+            assertTrue(store.loadByOwner(owner).isEmpty());
         }
     }
 }

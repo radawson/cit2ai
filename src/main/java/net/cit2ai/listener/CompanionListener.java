@@ -129,7 +129,7 @@ public final class CompanionListener implements Listener {
             if (event.getHand() == EquipmentSlot.HAND
                     && event.getPlayer().getInventory().getItemInMainHand() != null
                     && !event.getPlayer().getInventory().getItemInMainHand().getType().isAir()) {
-                plugin.companions().giveHeld(event.getPlayer(), event.getPlayer().isSneaking());
+                plugin.companions().giveHeld(event.getPlayer(), event.getPlayer().isSneaking(), clicked);
             } else if (event.getHand() == EquipmentSlot.HAND) {
                 plugin.companions().greet(event.getPlayer(), clicked);
             }

@@ -73,7 +73,7 @@ public final class AvatarService {
         this.companionSettings = AvatarCompanionSettings.from(plugin.getConfig());
         this.abilities = new AvatarAbilities(companionSettings);
         this.events = new AvatarEventBus(companionSettings.eventBuffer());
-        this.tickets = new AvatarChunkTickets(plugin);
+        this.tickets = new AvatarChunkTickets(plugin.chunkTickets());
         this.worldGuard = new WorldGuardGuard(plugin.getLogger());
         this.snapshots = new SnapshotService(plugin, settings);
         this.currentSkin = settings.skin();
@@ -308,7 +308,7 @@ public final class AvatarService {
         if (npc != null) {
             npc.despawn(DespawnReason.PLUGIN);
         }
-        tickets.releaseAll();
+        tickets.releaseOwned();
         ticketsHeld = false;
         lastSpawned = false;
         spawnPending = false;
@@ -715,7 +715,7 @@ public final class AvatarService {
                 return;
             }
             if (ticketsHeld) {
-                tickets.releaseAll();
+                tickets.releaseOwned();
                 ticketsHeld = false;
             }
             return;
@@ -738,7 +738,7 @@ public final class AvatarService {
         if (AvatarPresence.holdChunkTickets(lastSpawned, settings.persist(), settings.keepLoaded(), active)) {
             holdTickets(location);
         } else if (ticketsHeld) {
-            tickets.releaseAll();
+            tickets.releaseOwned();
             ticketsHeld = false;
         }
         if (System.currentTimeMillis() - lastPersistMs > 15_000L) {
@@ -752,7 +752,7 @@ public final class AvatarService {
         if (npc != null) {
             npc.data().setPersistent(NPC.Metadata.KEEP_CHUNK_LOADED, false);
         }
-        tickets.releaseAll();
+        tickets.releaseOwned();
         ticketsHeld = false;
         snapshots.close();
     }
@@ -766,6 +766,10 @@ public final class AvatarService {
             return false;
         }
         return isAvatar(CitizensAPI.getNPCRegistry().getNPC(entity));
+    }
+
+    public String spokenName() {
+        return displayName(npc());
     }
 
     public NPC npc() {
@@ -1181,7 +1185,7 @@ public final class AvatarService {
         Navigator navigator = npc.getNavigator();
         NavigatorParameters parameters = navigator.getDefaultParameters();
         parameters.stuckAction(null);
-        double margin = following && !companion
+        double margin = following && !companion && followRuntime.stance() != CompanionMath.FollowStance.STEP_BACK
                 ? CompanionMath.followMargin(companionSettings.spacing())
                 : standMargin();
         parameters.distanceMargin(margin);

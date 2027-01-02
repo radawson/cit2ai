@@ -15,6 +15,9 @@ public final class CompanionChat {
         if (lower.startsWith("/ask ") || lower.equals("/ask")) {
             return false;
         }
+        if (companionName == null || companionName.trim().length() < CompanionNames.MIN_LENGTH) {
+            return false;
+        }
         return AvatarChatAddressing.addressedToAvatar(text, companionName);
     }
 

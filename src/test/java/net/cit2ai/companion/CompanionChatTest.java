@@ -12,6 +12,7 @@ class CompanionChatTest {
         assertTrue(CompanionChat.addressed("@Companion look north", "Companion"));
         assertFalse(CompanionChat.addressed("/ask hello", "Companion"));
         assertFalse(CompanionChat.addressed("hello there", "Companion"));
+        assertFalse(CompanionChat.addressed("I think so", "I"));
     }
 
     @Test

@@ -163,9 +163,9 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai avatar equip <item name\|slot> [hand\|offhand\|head\|chest\|legs\|feet]` | Wear or hold an item from the avatar inventory |
 | `/cit2ai avatar unequip <slot>` | Return worn or held equipment to the avatar inventory |
 | `/ask [message]` | Address a message to the assistant avatar. Normal chat such as `Minecraft, ...` or `@Minecraft` also works. |
-| `/cit2ai companion summon [name]` | Summon your AI companion. It follows you and talks through Ollama. |
-| `/cit2ai companion dismiss` | Despawn and forget your companion. |
-| `/cit2ai companion rename <name>` | Rename your companion. |
+| `/cit2ai companion summon [name]` | Summon an AI companion. It follows you and talks through Ollama. |
+| `/cit2ai companion dismiss` | Despawn and forget your companions. |
+| `/cit2ai companion rename <name>` | Rename your nearest companion. |
 | `/cit2ai companion list` | List persisted companions. Admin only. |
 | `/cit2ai companion give\|take\|inventory\|equip\|unequip` | Same inventory and equipment actions as the avatar, for your companion. |
 | `/cit2ai delaymsg [npc]` | Show NPC, personality, and resolved delay messages |

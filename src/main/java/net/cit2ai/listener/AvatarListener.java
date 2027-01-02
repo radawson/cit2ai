@@ -42,13 +42,12 @@ public final class AvatarListener implements Listener {
         Player player = event.getPlayer();
         String message = ConversationService.plain(event.originalMessage()).trim();
         Bukkit.getScheduler().runTask(plugin, () -> {
-            if (plugin.companions() != null && plugin.companions().onAddressedChat(player, message)) {
+            if (plugin.avatar().onAddressedChat(player, message)) {
                 return;
             }
-            if (!player.hasPermission("cit2ai.avatar.ask")) {
-                return;
+            if (plugin.companions() != null) {
+                plugin.companions().onAddressedChat(player, message);
             }
-            plugin.avatar().onAddressedChat(player, message);
         });
     }
 

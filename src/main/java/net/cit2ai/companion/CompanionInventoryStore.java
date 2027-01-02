@@ -13,11 +13,11 @@ import java.util.UUID;
 
 public final class CompanionInventoryStore implements InventoryBlobStore {
     private final DatabasePool pool;
-    private final UUID ownerId;
+    private final UUID companionId;
 
-    public CompanionInventoryStore(DatabasePool pool, UUID ownerId) {
+    public CompanionInventoryStore(DatabasePool pool, UUID companionId) {
         this.pool = pool;
-        this.ownerId = ownerId;
+        this.companionId = companionId;
     }
 
     @Override
@@ -25,14 +25,14 @@ public final class CompanionInventoryStore implements InventoryBlobStore {
         SqlDialect dialect = pool.dialect();
         String table = pool.tables().companionInventory();
         String sql = dialect == SqlDialect.MYSQL
-                ? "INSERT INTO " + table + " (owner_uuid, contents, updated_at) VALUES (?, ?, ?) "
+                ? "INSERT INTO " + table + " (companion_id, contents, updated_at) VALUES (?, ?, ?) "
                 + "ON DUPLICATE KEY UPDATE contents = VALUES(contents), updated_at = VALUES(updated_at)"
-                : "INSERT INTO " + table + " (owner_uuid, contents, updated_at) VALUES (?, ?, ?) "
-                + "ON CONFLICT(owner_uuid) DO UPDATE SET contents = excluded.contents, updated_at = excluded.updated_at";
+                : "INSERT INTO " + table + " (companion_id, contents, updated_at) VALUES (?, ?, ?) "
+                + "ON CONFLICT(companion_id) DO UPDATE SET contents = excluded.contents, updated_at = excluded.updated_at";
         byte[] encoded = AvatarInventoryCodec.encode(snapshot);
         Sql.withConnection(pool, connection -> {
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setString(1, ownerId.toString());
+                statement.setString(1, companionId.toString());
                 statement.setBytes(2, encoded);
                 statement.setLong(3, System.currentTimeMillis());
                 statement.executeUpdate();
@@ -46,8 +46,8 @@ public final class CompanionInventoryStore implements InventoryBlobStore {
         String table = pool.tables().companionInventory();
         return Sql.withConnection(pool, connection -> {
             try (PreparedStatement statement = connection.prepareStatement(
-                    "SELECT contents FROM " + table + " WHERE owner_uuid = ?")) {
-                statement.setString(1, ownerId.toString());
+                    "SELECT contents FROM " + table + " WHERE companion_id = ?")) {
+                statement.setString(1, companionId.toString());
                 try (ResultSet result = statement.executeQuery()) {
                     if (!result.next()) {
                         return Optional.empty();
@@ -62,8 +62,8 @@ public final class CompanionInventoryStore implements InventoryBlobStore {
         String table = pool.tables().companionInventory();
         Sql.withConnection(pool, connection -> {
             try (PreparedStatement statement = connection.prepareStatement(
-                    "DELETE FROM " + table + " WHERE owner_uuid = ?")) {
-                statement.setString(1, ownerId.toString());
+                    "DELETE FROM " + table + " WHERE companion_id = ?")) {
+                statement.setString(1, companionId.toString());
                 statement.executeUpdate();
             }
             return null;

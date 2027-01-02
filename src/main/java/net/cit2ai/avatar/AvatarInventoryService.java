@@ -91,6 +91,29 @@ public final class AvatarInventoryService {
         }
     }
 
+    public void loadAsync() {
+        if (store == null) {
+            loadNow();
+            applyLoaded();
+            return;
+        }
+        plugin.storageCall(() -> store.load().orElse(AvatarInventoryCodec.Snapshot.empty()))
+                .whenComplete((snapshot, error) -> org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> {
+                    synchronized (lock) {
+                        if (error != null) {
+                            plugin.getLogger().warning("Unable to load " + host.noun() + " inventory: " + error.getMessage());
+                            pending = null;
+                            loadFailed = true;
+                            loaded = false;
+                        } else {
+                            pending = snapshot;
+                            loadFailed = false;
+                        }
+                    }
+                    applyLoaded();
+                }));
+    }
+
     public void applyLoaded() {
         synchronized (lock) {
             if (loaded || loadFailed) {

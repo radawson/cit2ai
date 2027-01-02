@@ -92,6 +92,10 @@ public final class NpcFollowRuntime {
         this.flying = flying;
     }
 
+    public CompanionMath.FollowStance stance() {
+        return followStance;
+    }
+
     public void start(NPC npc) {
         resetMotion();
         if (npc != null && npc.isSpawned()) {
