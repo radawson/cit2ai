@@ -335,7 +335,7 @@ Full setup, command, REST, camera, and verification notes are in [docs/avatar-ca
 
 ## AI companion
 
-A companion is a player-owned Citizens NPC with the `cit2aicompanion` trait. It follows its owner with the same follow stance, stall recovery, and catch-up teleport as the avatar, including across worlds. Addressed chat is answered by Ollama with the companion personality file, `plugins/cit2ai/personalities/companion.md` by default. That file stays the starter character and is always the prompt anchor. Recent turns, episodic memories, relationship notes, and slowly drifting traits are stored per companion and player and layered on top of the file. Editing the file still changes the base character. Inventory and equipment reuse the avatar inventory service. Commands, persistence, and config are in [docs/companion.md](docs/companion.md).
+A companion is a player-owned Citizens NPC with the `cit2aicompanion` trait. It follows its owner with the same follow stance, stall recovery, and catch-up teleport as the avatar, including across worlds. Addressed chat is answered by Ollama with the companion personality file, `plugins/cit2ai/personalities/companion.md` by default. That file stays the starter character and is always the prompt anchor. Recent turns, episodic memories, relationship notes, and slowly drifting traits are stored per companion and player and layered on top of the file. Editing the file still changes the base character and re-derives the starter traits. A memory and trait reset returns the companion to that file-defined starter. Inventory and equipment reuse the avatar inventory service. Commands, persistence, and config are in [docs/companion.md](docs/companion.md).
 
 ## Other plugins
 

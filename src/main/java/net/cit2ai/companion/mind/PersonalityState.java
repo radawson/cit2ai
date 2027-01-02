@@ -19,4 +19,11 @@ public record PersonalityState(
         String description = traits == null ? selfDescription : traits.selfDescription();
         return new PersonalityState(companionId, traits, description, seededFrom, when);
     }
+
+    public PersonalityState reseeded(TraitSet starter, String fingerprint, long when) {
+        TraitSet traits = starter == null ? this.traits : starter;
+        String description = traits == null ? "" : traits.selfDescription();
+        String from = fingerprint == null ? "" : fingerprint.trim();
+        return new PersonalityState(companionId, traits, description, from, when);
+    }
 }

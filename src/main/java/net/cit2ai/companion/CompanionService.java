@@ -82,6 +82,13 @@ public final class CompanionService {
         refreshClient();
         if (mind != null) {
             mind.reload(mindSettings, mindChatClient(), mindEmbedClient());
+            String personalityName = settings.personality();
+            String personalityRaw = personalityRaw();
+            for (LiveCompanion companion : live.values()) {
+                UUID companionId = companion.record.companionId();
+                Bukkit.getScheduler().runTaskAsynchronously(plugin, () ->
+                        mind.ensurePersonality(companionId, personalityName, personalityRaw));
+            }
         }
         for (LiveCompanion companion : live.values()) {
             companion.follow.reload(followTuning());

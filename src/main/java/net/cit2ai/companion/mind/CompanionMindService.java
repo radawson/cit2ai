@@ -78,6 +78,12 @@ public final class CompanionMindService {
             store.savePersonality(created);
             return created;
         }
+        if (!fingerprint.equals(stored.seededFrom())) {
+            TraitSet traits = TraitSet.seeded(starter, settings.maxStep());
+            PersonalityState reseeded = stored.reseeded(traits, fingerprint, System.currentTimeMillis());
+            store.savePersonality(reseeded);
+            return reseeded;
+        }
         TraitSet aligned = new TraitSet(starter, stored.traits() == null ? Map.of() : stored.traits().values(), settings.maxStep());
         if (stored.traits() == null || !aligned.values().equals(stored.traits().values())) {
             PersonalityState updated = stored.withTraits(aligned, System.currentTimeMillis());
