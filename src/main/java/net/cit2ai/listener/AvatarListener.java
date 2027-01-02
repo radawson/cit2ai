@@ -40,11 +40,16 @@ public final class AvatarListener implements Listener {
             return;
         }
         Player player = event.getPlayer();
-        if (!player.hasPermission("cit2ai.avatar.ask")) {
-            return;
-        }
         String message = ConversationService.plain(event.originalMessage()).trim();
-        Bukkit.getScheduler().runTask(plugin, () -> plugin.avatar().onAddressedChat(player, message));
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (plugin.companions() != null && plugin.companions().onAddressedChat(player, message)) {
+                return;
+            }
+            if (!player.hasPermission("cit2ai.avatar.ask")) {
+                return;
+            }
+            plugin.avatar().onAddressedChat(player, message);
+        });
     }
 
     @EventHandler
@@ -92,6 +97,9 @@ public final class AvatarListener implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void onInventory(InventoryOpenEvent event) {
         if (plugin.inventory() != null && plugin.inventory().isInventoryView(event.getInventory())) {
+            return;
+        }
+        if (plugin.companions() != null && plugin.companions().isInventoryView(event.getInventory())) {
             return;
         }
         if (event.getPlayer() instanceof Player player

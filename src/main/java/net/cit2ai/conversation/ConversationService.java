@@ -48,7 +48,8 @@ public final class ConversationService {
         if (!player.hasPermission("cit2ai.talk")) {
             return;
         }
-        if (!npc.hasTrait(Cit2AiTrait.class) || npc.hasTrait(net.cit2ai.citizens.AvatarTrait.class)) {
+        if (!npc.hasTrait(Cit2AiTrait.class) || npc.hasTrait(net.cit2ai.citizens.AvatarTrait.class)
+                || npc.hasTrait(net.cit2ai.citizens.CompanionTrait.class)) {
             return;
         }
         if (!plugin.storageReady()) {
@@ -271,7 +272,8 @@ public final class ConversationService {
             if (!npc.isSpawned() || !npc.hasTrait(Cit2AiTrait.class) || npc.getEntity() == null) {
                 continue;
             }
-            if (npc.hasTrait(net.cit2ai.citizens.AvatarTrait.class)) {
+            if (npc.hasTrait(net.cit2ai.citizens.AvatarTrait.class)
+                    || npc.hasTrait(net.cit2ai.citizens.CompanionTrait.class)) {
                 continue;
             }
             if (npc.getEntity().getWorld() != player.getWorld()) {

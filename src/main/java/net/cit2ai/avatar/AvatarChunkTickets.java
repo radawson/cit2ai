@@ -68,6 +68,11 @@ public final class AvatarChunkTickets {
     }
 
     public void releaseAll() {
+        releaseOwned();
+        plugin.getServer().getWorlds().forEach(world -> world.removePluginChunkTickets(plugin));
+    }
+
+    public void releaseOwned() {
         for (Ticket ticket : held) {
             World world = Bukkit.getWorld(ticket.world());
             if (world != null) {
@@ -76,7 +81,6 @@ public final class AvatarChunkTickets {
         }
         held.clear();
         pinned.clear();
-        plugin.getServer().getWorlds().forEach(world -> world.removePluginChunkTickets(plugin));
     }
 
     public int heldCount() {

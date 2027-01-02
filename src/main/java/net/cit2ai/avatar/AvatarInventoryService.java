@@ -29,11 +29,12 @@ public final class AvatarInventoryService {
     }
 
     private final Cit2AiPlugin plugin;
+    private final InventoryHost host;
     private final Object lock = new Object();
     private final Object persistLock = new Object();
     private final AtomicLong persistSeq = new AtomicLong();
     private AvatarInventorySettings settings;
-    private AvatarInventoryStore store;
+    private InventoryBlobStore store;
     private ItemStack[] storage = emptyStorage();
     private final Map<String, ItemStack> equipment = new LinkedHashMap<>();
     private AvatarInventoryCodec.Snapshot pending;
@@ -43,7 +44,12 @@ public final class AvatarInventoryService {
     private String lastGivenLabel = "";
 
     public AvatarInventoryService(Cit2AiPlugin plugin, AvatarInventorySettings settings) {
+        this(plugin, settings, new AvatarInventoryHost(plugin));
+    }
+
+    public AvatarInventoryService(Cit2AiPlugin plugin, AvatarInventorySettings settings, InventoryHost host) {
         this.plugin = plugin;
+        this.host = host == null ? new AvatarInventoryHost(plugin) : host;
         this.settings = settings == null ? AvatarInventorySettings.defaults() : settings;
         for (String slot : List.of(
                 AvatarEquipSlots.HAND, AvatarEquipSlots.OFFHAND, AvatarEquipSlots.HEAD,
@@ -53,7 +59,7 @@ public final class AvatarInventoryService {
         }
     }
 
-    public void attachStore(AvatarInventoryStore store) {
+    public void attachStore(InventoryBlobStore store) {
         this.store = store;
     }
 
@@ -77,7 +83,7 @@ public final class AvatarInventoryService {
                 pending = store.load().orElse(AvatarInventoryCodec.Snapshot.empty());
                 loadFailed = false;
             } catch (RuntimeException ex) {
-                plugin.getLogger().warning("Unable to load avatar inventory: " + ex.getMessage());
+                plugin.getLogger().warning("Unable to load " + host.noun() + " inventory: " + ex.getMessage());
                 pending = null;
                 loadFailed = true;
                 loaded = false;
@@ -183,12 +189,12 @@ public final class AvatarInventoryService {
                 try {
                     store.save(snapshot);
                 } catch (RuntimeException ex) {
-                    plugin.getLogger().severe("Failed to save avatar inventory: " + ex.getMessage());
+                    plugin.getLogger().severe("Failed to save " + host.noun() + " inventory: " + ex.getMessage());
                 }
             }
             return;
         }
-        plugin.storageRunLogged("save avatar inventory", () -> writeIfCurrent(snapshot, seq));
+        plugin.storageRunLogged("save " + host.noun() + " inventory", () -> writeIfCurrent(snapshot, seq));
     }
 
     public String giveHeld(Player player, boolean sneaking) {
@@ -198,20 +204,20 @@ public final class AvatarInventoryService {
                 return blocked;
             }
             if (!settings.enabled()) {
-                return "Avatar inventory is disabled.";
+                return nounTitle() + " inventory is disabled.";
             }
             if (player == null || !player.isOnline()) {
                 return "Player is not online.";
             }
             if (!canGive(player)) {
-                return "You cannot give items to the avatar.";
+                return "You cannot give items to the " + host.noun() + ".";
             }
             if (!inGiveRange(player)) {
-                return "You are too far away to give items to the avatar.";
+                return "You are too far away to give items to the " + host.noun() + ".";
             }
             ItemStack held = player.getInventory().getItemInMainHand();
             if (isEmpty(held)) {
-                return "Hold an item to give it to the avatar.";
+                return "Hold an item to give it to the " + host.noun() + ".";
             }
             boolean whole = settings.giveWholeStack(sneaking);
             int amount = whole ? held.getAmount() : 1;
@@ -219,7 +225,7 @@ public final class AvatarInventoryService {
             offered.setAmount(amount);
             if (!canAccept(offered)) {
                 speak(player, "My inventory is full. I cannot take that.");
-                return "Avatar inventory is full.";
+                return nounTitle() + " inventory is full.";
             }
             ItemStack leftoverHeld = held.clone();
             leftoverHeld.setAmount(held.getAmount() - amount);
@@ -227,7 +233,7 @@ public final class AvatarInventoryService {
             if (!insert(offered)) {
                 player.getInventory().setItemInMainHand(held);
                 speak(player, "My inventory is full. I cannot take that.");
-                return "Avatar inventory is full.";
+                return nounTitle() + " inventory is full.";
             }
             lastGivenLabel = label(offered);
             applyLiveUnlocked();
@@ -239,7 +245,7 @@ public final class AvatarInventoryService {
                     "amount", Integer.toString(offered.getAmount())
             ));
             speak(player, "Thank you. I will keep the " + givenLabel + ".");
-            return "Gave " + offered.getAmount() + " " + givenLabel + " to the avatar.";
+            return "Gave " + offered.getAmount() + " " + givenLabel + " to the " + host.noun() + ".";
         }
     }
 
@@ -250,17 +256,17 @@ public final class AvatarInventoryService {
                 return blocked;
             }
             if (!settings.enabled()) {
-                return "Avatar inventory is disabled.";
+                return nounTitle() + " inventory is disabled.";
             }
             if (player == null || !player.isOnline()) {
                 return "Player is not online.";
             }
             if (!canTake(player)) {
-                return "You cannot take items from the avatar.";
+                return "You cannot take items from the " + host.noun() + ".";
             }
             String wanted = query == null ? "" : query.trim();
             if (wanted.isBlank()) {
-                return "Usage: /cit2ai avatar take <item|slot|all>";
+                return "Usage: /cit2ai " + host.noun() + " take <item|slot|all>";
             }
             List<ItemStack> returning = new ArrayList<>();
             if (wanted.equalsIgnoreCase("all")) {
@@ -275,7 +281,7 @@ public final class AvatarInventoryService {
                 }
             }
             if (returning.isEmpty()) {
-                return "The avatar is not carrying that.";
+                return "The " + host.noun() + " is not carrying that.";
             }
             for (ItemStack item : returning) {
                 giveToPlayer(player, item);
@@ -299,9 +305,9 @@ public final class AvatarInventoryService {
                 return blocked;
             }
             if (viewer != null && !canView(viewer)) {
-                return "You cannot view the avatar inventory.";
+                return "You cannot view the " + host.noun() + " inventory.";
             }
-            StringBuilder out = new StringBuilder("Avatar inventory:");
+            StringBuilder out = new StringBuilder(nounTitle() + " inventory:");
             boolean any = false;
             for (int i = 0; i < storage.length; i++) {
                 if (!isEmpty(storage[i])) {
@@ -317,7 +323,7 @@ public final class AvatarInventoryService {
                 }
             }
             if (!any) {
-                return "Avatar inventory is empty.";
+                return nounTitle() + " inventory is empty.";
             }
             return out.toString();
         }
@@ -338,10 +344,10 @@ public final class AvatarInventoryService {
                 return listing;
             }
             if (!canView(player)) {
-                return "You cannot view the avatar inventory.";
+                return "You cannot view the " + host.noun() + " inventory.";
             }
             AvatarInventoryHolder holder = new AvatarInventoryHolder();
-            org.bukkit.inventory.Inventory gui = Bukkit.createInventory(holder, 54, Component.text("Avatar inventory"));
+            org.bukkit.inventory.Inventory gui = Bukkit.createInventory(holder, 54, Component.text(nounTitle() + " inventory"));
             holder.attach(gui);
             for (int i = 0; i < AvatarInventoryCapacity.STORAGE_SLOTS; i++) {
                 gui.setItem(i, cloneOrNull(storage[i]));
@@ -354,7 +360,7 @@ public final class AvatarInventoryService {
                 gui.setItem(index++, cloneOrNull(equipment.get(slot)));
             }
             player.openInventory(gui);
-            return "Opened avatar inventory.";
+            return "Opened " + host.noun() + " inventory.";
         }
     }
 
@@ -365,13 +371,13 @@ public final class AvatarInventoryService {
                 return blocked;
             }
             if (!settings.enabled()) {
-                return "Avatar inventory is disabled.";
+                return nounTitle() + " inventory is disabled.";
             }
             if (actor != null && !canEquip(actor)) {
-                return "You cannot change the avatar's equipment.";
+                return "You cannot change the " + host.noun() + "'s equipment.";
             }
             if (query == null || query.isBlank()) {
-                return "Usage: /cit2ai avatar equip <item name|slot> [hand|offhand|head|chest|legs|feet]";
+                return "Usage: /cit2ai " + host.noun() + " equip <item name|slot> [hand|offhand|head|chest|legs|feet]";
             }
             Lookup found = lookup(query, true);
             if (found.ambiguous) {
@@ -379,13 +385,13 @@ public final class AvatarInventoryService {
             }
             ItemStack item = found.item;
             if (item == null) {
-                return "The avatar is not carrying that.";
+                return "The " + host.noun() + " is not carrying that.";
             }
             String slot = AvatarEquipSlots.parse(requestedSlot).orElseGet(() -> autoSlot(item));
             ItemStack previous = equipment.get(slot);
             if (!isEmpty(previous) && !insert(previous)) {
                 restore(found);
-                return "Avatar inventory is full, so the current " + slot + " item cannot be stored.";
+                return nounTitle() + " inventory is full, so the current " + slot + " item cannot be stored.";
             }
             equipment.put(slot, item);
             applyLiveUnlocked();
@@ -409,21 +415,21 @@ public final class AvatarInventoryService {
                 return blocked;
             }
             if (!settings.enabled()) {
-                return "Avatar inventory is disabled.";
+                return nounTitle() + " inventory is disabled.";
             }
             if (actor != null && !canEquip(actor)) {
-                return "You cannot change the avatar's equipment.";
+                return "You cannot change the " + host.noun() + "'s equipment.";
             }
             String slot = AvatarEquipSlots.parse(slotRaw).orElse("");
             if (slot.isBlank()) {
-                return "Usage: /cit2ai avatar unequip <hand|offhand|head|chest|legs|feet>";
+                return "Usage: /cit2ai " + host.noun() + " unequip <hand|offhand|head|chest|legs|feet>";
             }
             ItemStack worn = equipment.get(slot);
             if (isEmpty(worn)) {
-                return "The avatar is not wearing anything on " + slot + ".";
+                return "The " + host.noun() + " is not wearing anything on " + slot + ".";
             }
             if (!insert(worn)) {
-                return "Avatar inventory is full.";
+                return nounTitle() + " inventory is full.";
             }
             equipment.put(slot, null);
             applyLiveUnlocked();
@@ -483,7 +489,7 @@ public final class AvatarInventoryService {
                 executeIntent(player, parsed.get());
                 return;
             }
-            plugin.avatar().publishAddressedChat(player, text, rawMessage);
+            host.onUnhandledChat(player, text, rawMessage);
         }));
     }
 
@@ -504,7 +510,7 @@ public final class AvatarInventoryService {
     private String equipFromChat(Player player, AvatarInventoryIntent.Intent intent) {
         String query = intent.item();
         if (intent.heldItem() && !canEquip(player)) {
-            return "You cannot change the avatar's equipment.";
+            return "You cannot change the " + host.noun() + "'s equipment.";
         }
         if (intent.heldItem()) {
             String given = giveHeld(player, player.isSneaking());
@@ -525,7 +531,7 @@ public final class AvatarInventoryService {
         return AvatarInventoryAccess.canGive(
                 settings.giveScope(),
                 isCompanion(player),
-                player.hasPermission("cit2ai.avatar.give"),
+                player.hasPermission(givePermission()),
                 isAdmin(player),
                 player.getName(),
                 settings.giveList()
@@ -535,7 +541,7 @@ public final class AvatarInventoryService {
     private boolean canTake(Player player) {
         return AvatarInventoryAccess.canTake(
                 isCompanion(player),
-                player.hasPermission("cit2ai.avatar.take"),
+                player.hasPermission(takePermission()),
                 isAdmin(player)
         );
     }
@@ -543,7 +549,7 @@ public final class AvatarInventoryService {
     private boolean canView(Player player) {
         return AvatarInventoryAccess.canView(
                 isCompanion(player),
-                player.hasPermission("cit2ai.avatar.inventory"),
+                player.hasPermission(viewPermission()),
                 isAdmin(player)
         );
     }
@@ -551,23 +557,48 @@ public final class AvatarInventoryService {
     private boolean canEquip(Player player) {
         return AvatarInventoryAccess.canEquip(
                 isCompanion(player),
-                player.hasPermission("cit2ai.avatar.equip"),
+                player.hasPermission(equipPermission()),
                 isAdmin(player)
         );
     }
 
     private boolean isAdmin(Player player) {
+        if ("companion".equals(host.noun())) {
+            return player.hasPermission("cit2ai.companion.admin") || player.hasPermission("cit2ai.admin");
+        }
         return player.isOp() && player.hasPermission("cit2ai.admin.avatar");
     }
 
     private boolean isCompanion(Player player) {
-        return plugin.avatar() != null
-                && plugin.avatar().companionActive()
-                && player.getName().equalsIgnoreCase(plugin.avatar().companionPlayerName());
+        return host.privilegedHolder(player);
+    }
+
+    private String givePermission() {
+        return "companion".equals(host.noun()) ? "cit2ai.companion.use" : "cit2ai.avatar.give";
+    }
+
+    private String takePermission() {
+        return "companion".equals(host.noun()) ? "cit2ai.companion.take" : "cit2ai.avatar.take";
+    }
+
+    private String viewPermission() {
+        return "companion".equals(host.noun()) ? "cit2ai.companion.use" : "cit2ai.avatar.inventory";
+    }
+
+    private String equipPermission() {
+        return "companion".equals(host.noun()) ? "cit2ai.companion.use" : "cit2ai.avatar.equip";
+    }
+
+    private String nounTitle() {
+        String noun = host.noun();
+        if (noun == null || noun.isBlank()) {
+            return "Avatar";
+        }
+        return Character.toUpperCase(noun.charAt(0)) + noun.substring(1);
     }
 
     private boolean inGiveRange(Player player) {
-        NPC npc = plugin.avatar() == null ? null : plugin.avatar().npc();
+        NPC npc = host.npc();
         if (npc == null || !npc.isSpawned() || npc.getEntity() == null) {
             return false;
         }
@@ -737,7 +768,7 @@ public final class AvatarInventoryService {
     }
 
     private void applyLiveUnlocked() {
-        NPC npc = plugin.avatar() == null ? null : plugin.avatar().npc();
+        NPC npc = host.npc();
         if (npc != null && npc.isSpawned()) {
             applyToNpc(npc);
         }
@@ -758,9 +789,9 @@ public final class AvatarInventoryService {
 
     private String describeUnlocked(Player viewer) {
         if (viewer != null && !canView(viewer)) {
-            return "You cannot view the avatar inventory.";
+            return "You cannot view the " + host.noun() + " inventory.";
         }
-        StringBuilder out = new StringBuilder("Avatar inventory:");
+        StringBuilder out = new StringBuilder(nounTitle() + " inventory:");
         boolean any = false;
         for (int i = 0; i < storage.length; i++) {
             if (!isEmpty(storage[i])) {
@@ -776,7 +807,7 @@ public final class AvatarInventoryService {
             }
         }
         if (!any) {
-            return "Avatar inventory is empty.";
+            return nounTitle() + " inventory is empty.";
         }
         return out.toString();
     }
@@ -859,20 +890,11 @@ public final class AvatarInventoryService {
     }
 
     private void speak(Player player, String message) {
-        if (plugin.avatar() == null) {
-            return;
-        }
-        String name = plugin.avatar().npc() == null ? plugin.avatarSettings().defaultName() : plugin.avatar().npc().getName();
-        String line = name + ": " + message;
-        if (player != null && player.isOnline()) {
-            player.sendMessage(line);
-        }
+        host.speak(player, message);
     }
 
     private void publish(String type, Map<String, String> data) {
-        if (plugin.avatar() != null) {
-            plugin.avatar().events().publish(type, data);
-        }
+        host.publish(type, data);
     }
 
     private static String label(ItemStack item) {
@@ -947,17 +969,17 @@ public final class AvatarInventoryService {
 
     private String notReady() {
         if (loadFailed) {
-            return "Avatar inventory failed to load.";
+            return nounTitle() + " inventory failed to load.";
         }
         if (!loaded) {
-            return "Avatar inventory is still loading.";
+            return nounTitle() + " inventory is still loading.";
         }
         return null;
     }
 
     private String notReadyMessage() {
         String blocked = notReady();
-        return blocked == null ? "Avatar inventory is still loading." : blocked;
+        return blocked == null ? nounTitle() + " inventory is still loading." : blocked;
     }
 
     public boolean loaded() {

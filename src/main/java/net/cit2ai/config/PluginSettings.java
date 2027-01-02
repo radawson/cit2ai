@@ -235,6 +235,54 @@ public final class PluginSettings {
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
+    public PluginSettings withOllama(String baseUrl, String model) {
+        String url = baseUrl == null || baseUrl.isBlank() ? ollamaBaseUrl : trimSlash(baseUrl);
+        String chat = model == null || model.isBlank() ? chatModel : model.trim();
+        return new PluginSettings(
+                url,
+                chat,
+                embeddingModel,
+                think,
+                connectTimeoutMs,
+                requestTimeoutMs,
+                temperature,
+                maxOutputTokens,
+                maxContextTokens,
+                maxPromptChars,
+                keepAlive,
+                maxActiveGenerations,
+                maxQueuedGenerations,
+                conversationTimeoutSeconds,
+                maxDistance,
+                playerCooldownMs,
+                maxHistoryTurns,
+                maxRetrievedMemories,
+                memorySimilarityThreshold,
+                bystandersHear,
+                cancelVanillaChat,
+                lookAtPlayer,
+                pauseNavigation,
+                followDurationSeconds,
+                followMaxDistance,
+                databaseFile,
+                summarizeAfterTurns,
+                summarizeKeepRecentTurns,
+                summarizeIntervalSeconds,
+                defaultAllowedActions,
+                defaultEmotes,
+                fallbackLines,
+                sessionStarted,
+                sessionEnded,
+                npcBusy,
+                tooFar,
+                noNpc,
+                cooldown,
+                thinking,
+                database,
+                delayFeedback
+        );
+    }
+
     public String ollamaBaseUrl() { return ollamaBaseUrl; }
     public String chatModel() { return chatModel; }
     public String embeddingModel() { return embeddingModel; }

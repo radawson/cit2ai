@@ -219,6 +219,27 @@ avatar:
     port: 8765
     token: ""
 
+# AI companion that follows its owner and talks through Ollama.
+# The assistant avatar above stays externally driven and is unchanged.
+companion:
+  enabled: true
+  name: "Companion"
+  personality: companion
+  follow-distance: 3.0
+  catch-up-distance: 18.0
+  max-per-player: 1
+  # despawn hides the companion on owner logout and respawns it on login.
+  # park leaves the companion in the world until the owner returns.
+  logout: despawn
+  chat-radius: 32.0
+  nearby-players: true
+  max-history-turns: 8
+  fallback-line: "The trail went quiet for a moment. Ask me again."
+  # Leave blank to use ollama.base-url and ollama.chat-model.
+  ollama:
+    base-url: ""
+    chat-model: ""
+
 camera:
   width: 1280
   height: 720

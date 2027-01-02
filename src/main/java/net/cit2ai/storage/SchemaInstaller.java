@@ -153,6 +153,30 @@ public final class SchemaInstaller {
                         updated_at BIGINT NOT NULL
                     )
                     """.formatted(tables.avatarInventory(), dialect.blobType()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        owner_uuid VARCHAR(36) NOT NULL PRIMARY KEY,
+                        npc_uuid VARCHAR(36) NOT NULL,
+                        npc_id INTEGER NOT NULL,
+                        name VARCHAR(64) NOT NULL,
+                        world VARCHAR(64) NOT NULL,
+                        x DOUBLE NOT NULL,
+                        y DOUBLE NOT NULL,
+                        z DOUBLE NOT NULL,
+                        yaw FLOAT NOT NULL,
+                        pitch FLOAT NOT NULL,
+                        spawned %s,
+                        parked %s,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionState(), dialect.booleanType(), dialect.booleanType()));
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        owner_uuid VARCHAR(36) NOT NULL PRIMARY KEY,
+                        contents %s NOT NULL,
+                        updated_at BIGINT NOT NULL
+                    )
+                    """.formatted(tables.companionInventory(), dialect.blobType()));
         }
     }
 

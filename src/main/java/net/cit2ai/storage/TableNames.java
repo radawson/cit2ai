@@ -23,4 +23,6 @@ public final class TableNames {
     public String conversationSummaries() { return prefix + "conversation_summaries"; }
     public String avatarState() { return prefix + "avatar_state"; }
     public String avatarInventory() { return prefix + "avatar_inventory"; }
+    public String companionState() { return prefix + "companion_state"; }
+    public String companionInventory() { return prefix + "companion_inventory"; }
 }
