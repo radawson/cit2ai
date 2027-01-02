@@ -80,11 +80,42 @@ public final class OllamaClient {
         return post("/api/chat", body.toString()).thenApply(this::readChatContent);
     }
 
+    public CompletableFuture<String> chatJson(List<ChatMessage> messages) {
+        JsonObject body = new JsonObject();
+        body.addProperty("model", settings.chatModel());
+        body.addProperty("stream", false);
+        body.addProperty("think", settings.think());
+        body.addProperty("keep_alive", settings.keepAlive());
+        body.addProperty("format", "json");
+        JsonArray messageArray = new JsonArray();
+        for (ChatMessage message : messages) {
+            JsonObject item = new JsonObject();
+            item.addProperty("role", message.role());
+            item.addProperty("content", message.content());
+            messageArray.add(item);
+        }
+        body.add("messages", messageArray);
+        JsonObject options = new JsonObject();
+        options.addProperty("temperature", 0.1);
+        options.addProperty("num_predict", Math.max(settings.maxOutputTokens(), 512));
+        options.addProperty("num_ctx", settings.maxContextTokens());
+        body.add("options", options);
+        return post("/api/chat", body.toString()).thenApply(this::readChatContent);
+    }
+
     public CompletableFuture<float[]> embed(String text) {
         JsonObject body = new JsonObject();
         body.addProperty("model", settings.embeddingModel());
         body.addProperty("prompt", text == null ? "" : text);
         return post("/api/embeddings", body.toString()).thenApply(this::readEmbedding);
+    }
+
+    public CompletableFuture<float[]> embedModern(String text) {
+        JsonObject body = new JsonObject();
+        body.addProperty("model", settings.embeddingModel());
+        body.addProperty("input", text == null ? "" : text);
+        return post("/api/embed", body.toString()).thenApply(this::readModernEmbedding)
+                .exceptionallyCompose(ignored -> embed(text));
     }
 
     public CompletableFuture<Boolean> ping() {
@@ -219,5 +250,20 @@ public final class OllamaClient {
             vector[i++] = element.getAsFloat();
         }
         return vector;
+    }
+
+    float[] readModernEmbedding(String body) {
+        JsonObject root = JsonParser.parseString(body).getAsJsonObject();
+        JsonArray embeddings = root.getAsJsonArray("embeddings");
+        if (embeddings != null && !embeddings.isEmpty() && embeddings.get(0).isJsonArray()) {
+            JsonArray first = embeddings.get(0).getAsJsonArray();
+            float[] vector = new float[first.size()];
+            int i = 0;
+            for (JsonElement element : first) {
+                vector[i++] = element.getAsFloat();
+            }
+            return vector;
+        }
+        return readEmbedding(body);
     }
 }

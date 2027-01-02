@@ -239,6 +239,43 @@ companion:
   ollama:
     base-url: ""
     chat-model: ""
+  # Recent turns, episodic memories, and per-player relationship notes.
+  # The personality file remains the starter character and prompt anchor.
+  memory:
+    enabled: true
+    embed-model: nomic-embed-text
+    embed-url: ""
+    chat-model: ""
+    chat-url: ""
+    max-history-turns: 8
+    top-k: 5
+    max-memories: 80
+    dedupe-threshold: 0.92
+    recency-weight: 0.5
+    importance-weight: 1.0
+    relevance-weight: 1.0
+    recency-decay: 0.99
+    idle-timeout-seconds: 90
+    reflection-interval-seconds: 300
+    prompt-budget:
+      persona: 2500
+      self: 400
+      relationship: 600
+      memories: 1200
+      history: 2000
+  # Evolved traits start from the personality file and drift slowly.
+  # companion.personality may stay a file stem, or become a map with file: and these keys.
+  personality-traits:
+    enabled: true
+    min: 0.05
+    max: 0.95
+    max-step: 0.04
+    traits:
+      - boldness
+      - playfulness
+      - warmth
+      - curiosity
+      - formality
 
 camera:
   width: 1280

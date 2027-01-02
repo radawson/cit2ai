@@ -48,7 +48,7 @@ permissions:
     description: Take items from a companion you do not own.
     default: false
   cit2ai.companion.admin:
-    description: List companions and administer companion settings.
+    description: List companions, reset companion memory and traits, and inspect any companion memory.
     default: op
   cit2ai.avatar.ability.fight:
     description: Reserved for a later optional combat ability.

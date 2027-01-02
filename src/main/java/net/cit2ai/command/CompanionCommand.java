@@ -3,17 +3,20 @@ package net.cit2ai.command;
 import net.cit2ai.Cit2AiPlugin;
 import net.cit2ai.avatar.AvatarEquipSlots;
 import net.cit2ai.avatar.AvatarInventoryService;
+import net.cit2ai.companion.CompanionService;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 public final class CompanionCommand {
     public static final List<String> ACTIONS = List.of(
             "summon", "dismiss", "rename", "list",
-            "give", "take", "inventory", "equip", "unequip", "help"
+            "give", "take", "inventory", "equip", "unequip",
+            "memory", "forget", "traits", "reset", "help"
     );
 
     private final Cit2AiPlugin plugin;
@@ -43,6 +46,9 @@ public final class CompanionCommand {
             plugin.replyAsync(sender, () -> plugin.companions().list());
             return true;
         }
+        if (action.equals("reset")) {
+            return reset(sender, args);
+        }
         if (!sender.hasPermission("cit2ai.companion.use") && !sender.hasPermission("cit2ai.companion.admin")) {
             sender.sendMessage("You cannot use companions.");
             return true;
@@ -61,6 +67,9 @@ public final class CompanionCommand {
                 }
                 yield reply(sender, plugin.companions().rename(player, args[2]));
             }
+            case "memory" -> memory(player, args);
+            case "forget" -> forget(player, args);
+            case "traits" -> traits(player);
             case "give", "take", "inventory", "equip", "unequip" -> inventory(player, action, args);
             default -> {
                 sender.sendMessage("Unknown companion action. Use /cit2ai companion help.");
@@ -82,7 +91,170 @@ public final class CompanionCommand {
         if (args.length == 3 && args[1].equalsIgnoreCase("take")) {
             return prefix(List.of("all"), args[2]);
         }
+        if (args.length == 3 && args[1].equalsIgnoreCase("forget")) {
+            return prefix(List.of("all", "confirm"), args[2]);
+        }
+        if (args.length == 4 && args[1].equalsIgnoreCase("forget")) {
+            return prefix(List.of("confirm"), args[3]);
+        }
+        if (args.length == 3 && args[1].equalsIgnoreCase("reset")) {
+            return prefix(List.of("confirm"), args[2]);
+        }
         return List.of();
+    }
+
+    private boolean memory(Player player, String[] args) {
+        CompanionService companions = plugin.companions();
+        CompanionService.LiveCompanion companion = companions.inspectableCompanion(player);
+        boolean admin = player.hasPermission("cit2ai.companion.admin") || player.hasPermission("cit2ai.admin");
+        if (companion == null) {
+            player.sendMessage(admin ? "No companion is nearby to inspect." : "You do not have a companion.");
+            return true;
+        }
+        if (companions.mind() == null) {
+            player.sendMessage("Companion memory is still starting.");
+            return true;
+        }
+        UUID subject = player.getUniqueId();
+        if (args.length >= 3) {
+            if (!admin && !args[2].equalsIgnoreCase(player.getName())) {
+                player.sendMessage("You can only inspect your own companion memory.");
+                return true;
+            }
+            UUID resolved = companions.resolvePlayer(args[2]);
+            if (resolved == null) {
+                player.sendMessage("Unknown player.");
+                return true;
+            }
+            subject = resolved;
+        }
+        UUID companionId = companion.companionId();
+        UUID playerId = subject;
+        plugin.replyAsync(player, () -> companions.mind().describe(
+                companionId,
+                playerId,
+                companions.settings().personality(),
+                companions.personalityRaw()
+        ));
+        return true;
+    }
+
+    private boolean forget(Player player, String[] args) {
+        if (args.length < 3) {
+            player.sendMessage("Usage: /cit2ai companion forget <player|all>");
+            return true;
+        }
+        CompanionService companions = plugin.companions();
+        CompanionService.LiveCompanion companion = companions.inspectableCompanion(player);
+        boolean admin = player.hasPermission("cit2ai.companion.admin") || player.hasPermission("cit2ai.admin");
+        if (companion == null) {
+            player.sendMessage(admin ? "No companion is nearby." : "You do not have a companion.");
+            return true;
+        }
+        if (companions.mind() == null) {
+            player.sendMessage("Companion memory is still starting.");
+            return true;
+        }
+        String target = args[2];
+        boolean confirm = args.length >= 4 && args[3].equalsIgnoreCase("confirm")
+                || target.equalsIgnoreCase("confirm");
+        if (target.equalsIgnoreCase("confirm")) {
+            player.sendMessage("Usage: /cit2ai companion forget <player|all> confirm");
+            return true;
+        }
+        String action = "forget:" + target.toLowerCase(Locale.ROOT);
+        if (!confirm && !companions.takeConfirm(player.getUniqueId(), action)) {
+            player.sendMessage("Run /cit2ai companion forget " + target + " confirm to erase that memory.");
+            return true;
+        }
+        if (confirm) {
+            companions.takeConfirm(player.getUniqueId(), action);
+        }
+        UUID companionId = companion.companionId();
+        if (target.equalsIgnoreCase("all")) {
+            if (!admin && !companion.ownerId().equals(player.getUniqueId())) {
+                player.sendMessage("You cannot forget another companion's memory.");
+                return true;
+            }
+            plugin.replyAsync(player, () -> {
+                companions.mind().forgetAll(companionId);
+                return "Companion memory for every player has been cleared. The starter personality file is unchanged.";
+            });
+            return true;
+        }
+        UUID subject = companions.resolvePlayer(target);
+        if (subject == null) {
+            player.sendMessage("Unknown player.");
+            return true;
+        }
+        if (!admin && !subject.equals(player.getUniqueId())) {
+            player.sendMessage("You can only forget your own companion memory.");
+            return true;
+        }
+        plugin.replyAsync(player, () -> {
+            companions.mind().forget(companionId, subject);
+            return "Companion memory for that player has been cleared. The starter personality file is unchanged.";
+        });
+        return true;
+    }
+
+    private boolean traits(Player player) {
+        CompanionService companions = plugin.companions();
+        CompanionService.LiveCompanion companion = companions.ownedCompanion(player);
+        if (companion == null) {
+            player.sendMessage("You do not have a companion.");
+            return true;
+        }
+        if (companions.mind() == null) {
+            player.sendMessage("Companion memory is still starting.");
+            return true;
+        }
+        UUID companionId = companion.companionId();
+        plugin.replyAsync(player, () -> companions.mind().traits(
+                companionId,
+                companions.settings().personality(),
+                companions.personalityRaw()
+        ));
+        return true;
+    }
+
+    private boolean reset(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("cit2ai.companion.admin") && !sender.hasPermission("cit2ai.admin")) {
+            sender.sendMessage("You cannot reset a companion.");
+            return true;
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Stand as a player near the companion to reset it, or use the owner.");
+            return true;
+        }
+        CompanionService companions = plugin.companions();
+        CompanionService.LiveCompanion companion = companions.inspectableCompanion(player);
+        if (companion == null) {
+            sender.sendMessage("No companion is nearby to reset.");
+            return true;
+        }
+        if (companions.mind() == null) {
+            sender.sendMessage("Companion memory is still starting.");
+            return true;
+        }
+        boolean confirm = args.length >= 3 && args[2].equalsIgnoreCase("confirm");
+        if (!confirm && !companions.takeConfirm(player.getUniqueId(), "reset")) {
+            sender.sendMessage("Run /cit2ai companion reset confirm to return this companion to its personality file starter.");
+            return true;
+        }
+        if (confirm) {
+            companions.takeConfirm(player.getUniqueId(), "reset");
+        }
+        UUID companionId = companion.companionId();
+        plugin.replyAsync(sender, () -> {
+            companions.mind().resetToStarter(
+                    companionId,
+                    companions.settings().personality(),
+                    companions.personalityRaw()
+            );
+            return "Companion memory and traits were reset to the current personality file.";
+        });
+        return true;
     }
 
     private boolean inventory(Player player, String action, String[] args) {
@@ -111,8 +283,12 @@ public final class CompanionCommand {
         sender.sendMessage("/cit2ai companion give | take <item|slot|all> | inventory");
         sender.sendMessage("/cit2ai companion equip <item name|slot> [hand|offhand|head|chest|legs|feet]");
         sender.sendMessage("/cit2ai companion unequip <hand|offhand|head|chest|legs|feet>");
+        sender.sendMessage("/cit2ai companion memory [player]");
+        sender.sendMessage("/cit2ai companion forget <player|all>");
+        sender.sendMessage("/cit2ai companion traits");
         if (sender.hasPermission("cit2ai.companion.admin") || sender.hasPermission("cit2ai.admin")) {
             sender.sendMessage("/cit2ai companion list");
+            sender.sendMessage("/cit2ai companion reset");
         }
     }
 

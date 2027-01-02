@@ -9,6 +9,9 @@ import net.cit2ai.avatar.InventoryHost;
 import net.cit2ai.avatar.NpcFollowRuntime;
 import net.cit2ai.avatar.WorldGuardGuard;
 import net.cit2ai.citizens.CompanionTrait;
+import net.cit2ai.companion.mind.CompanionMindService;
+import net.cit2ai.companion.mind.CompanionMindSettings;
+import net.cit2ai.companion.mind.CompanionMindStore;
 import net.cit2ai.config.PluginSettings;
 import net.cit2ai.ollama.OllamaClient;
 import net.cit2ai.personality.Personality;
@@ -25,6 +28,9 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerTeleportEvent;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -38,7 +44,10 @@ public final class CompanionService {
     private final WorldGuardGuard worldGuard;
     private CompanionSettings settings;
     private CompanionStore store;
+    private CompanionMindService mind;
+    private CompanionMindSettings mindSettings;
     private DatabasePoolHolder poolHolder;
+    private final Map<UUID, PendingConfirm> pendingConfirm = new ConcurrentHashMap<>();
     private final Map<UUID, LiveCompanion> live = new ConcurrentHashMap<>();
     private final Map<UUID, CompanionRecord> saved = new ConcurrentHashMap<>();
     private final Map<UUID, AtomicLong> ownerEpoch = new ConcurrentHashMap<>();
@@ -56,11 +65,31 @@ public final class CompanionService {
     public void attachStore(CompanionStore store, net.cit2ai.storage.DatabasePool pool) {
         this.store = store;
         this.poolHolder = new DatabasePoolHolder(pool);
+        this.mindSettings = CompanionMindSettings.from(plugin.getConfig(), settings, plugin.settings());
+        this.mind = new CompanionMindService(
+                new CompanionMindStore(pool),
+                mindSettings,
+                mindChatClient(),
+                mindEmbedClient(),
+                plugin.promptGuard(),
+                plugin.getLogger()
+        );
     }
 
     public void reload(CompanionSettings settings) {
         this.settings = settings;
+        this.mindSettings = CompanionMindSettings.from(plugin.getConfig(), settings, plugin.settings());
         refreshClient();
+        if (mind != null) {
+            mind.reload(mindSettings, mindChatClient(), mindEmbedClient());
+            String personalityName = settings.personality();
+            String personalityRaw = personalityRaw();
+            for (LiveCompanion companion : live.values()) {
+                UUID companionId = companion.record.companionId();
+                Bukkit.getScheduler().runTaskAsynchronously(plugin, () ->
+                        mind.ensurePersonality(companionId, personalityName, personalityRaw));
+            }
+        }
         for (LiveCompanion companion : live.values()) {
             companion.follow.reload(followTuning());
             companion.inventory.reload(AvatarInventorySettings.from(plugin.getConfig()));
@@ -189,6 +218,9 @@ public final class CompanionService {
                 if (poolHolder != null) {
                     new CompanionInventoryStore(poolHolder.pool, companionId).delete();
                 }
+                if (mind != null) {
+                    mind.deleteCompanion(companionId);
+                }
             });
         }
         return owned.size() == 1
@@ -312,6 +344,10 @@ public final class CompanionService {
             return;
         }
         for (LiveCompanion companion : ownedLive(player.getUniqueId())) {
+            if (mind != null) {
+                UUID companionId = companion.record.companionId();
+                Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> mind.endCompanionSessions(companionId));
+            }
             CompanionLifecycle.LogoutAction action = CompanionLifecycle.onLogout(
                     companion.spawned(),
                     settings.logoutBehavior()
@@ -365,6 +401,9 @@ public final class CompanionService {
             return;
         }
         retryParked();
+        if (mind != null) {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, mind::tick);
+        }
         for (LiveCompanion companion : live.values()) {
             NPC npc = companion.npc();
             Player owner = Bukkit.getPlayer(companion.record.ownerId());
@@ -518,42 +557,99 @@ public final class CompanionService {
         }
         companion.generating = true;
         UUID npcId = companion.record.npcId() == null ? companion.record.companionId() : companion.record.npcId();
+        UUID companionId = companion.record.companionId();
+        UUID playerId = player.getUniqueId();
         String personality = personalityText();
+        String personalityRaw = personalityRaw();
+        String personalityName = settings.personality();
+        String companionName = companion.record.name();
+        String ownerName = playerName(companion.record.ownerId());
+        String speakerName = player.getName();
         PluginSettings chatSettings = plugin.settings().withOllama(settings.ollamaBaseUrl(), settings.chatModel());
-        List<OllamaClient.ChatMessage> messages = CompanionPrompt.build(
-                companion.record.name(),
-                playerName(companion.record.ownerId()),
-                player.getName(),
-                personality,
-                companion.memory.recent(),
-                text,
-                chatSettings,
-                plugin.promptGuard()
-        );
-        companion.memory.append(npcId, player.getUniqueId(), "user", text);
         OllamaClient client = overrideClient == null ? plugin.brain().client() : overrideClient;
-        plugin.brain().queue().submit(() -> client.chatPlain(messages)).whenComplete((raw, error) ->
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    companion.generating = false;
-                    if (live.get(companion.record.companionId()) != companion) {
-                        return;
-                    }
-                    Player online = Bukkit.getPlayer(player.getUniqueId());
-                    if (online == null) {
-                        return;
-                    }
-                    String reply;
-                    if (error != null || raw == null || raw.isBlank()) {
-                        reply = settings.fallbackLine();
-                    } else {
-                        reply = plugin.promptGuard() == null ? raw.trim() : plugin.promptGuard().filterOutput(raw.trim());
-                    }
-                    if (reply.isBlank()) {
-                        reply = settings.fallbackLine();
-                    }
-                    companion.memory.append(npcId, player.getUniqueId(), "assistant", reply);
-                    speak(companion, online, reply);
-                }));
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+            List<OllamaClient.ChatMessage> messages;
+            long generation = 0L;
+            try {
+                if (mind != null) {
+                    CompanionMindService.ReplyContext context = mind.prepare(
+                            companionId, playerId, text, personalityName, personalityRaw
+                    );
+                    generation = context.generation();
+                    mind.recordTurn(companionId, playerId, npcId, "user", text, generation);
+                    messages = CompanionPrompt.build(
+                            companionName,
+                            ownerName,
+                            speakerName,
+                            personality,
+                            context.history(),
+                            text,
+                            chatSettings,
+                            plugin.promptGuard(),
+                            context.layer()
+                    );
+                } else {
+                    messages = CompanionPrompt.build(
+                            companionName,
+                            ownerName,
+                            speakerName,
+                            personality,
+                            companion.memory.recent(),
+                            text,
+                            chatSettings,
+                            plugin.promptGuard()
+                    );
+                    companion.memory.append(npcId, playerId, "user", text);
+                }
+            } catch (RuntimeException ex) {
+                plugin.getLogger().warning("Unable to prepare companion reply: " + ex.getMessage());
+                Bukkit.getScheduler().runTask(plugin, () -> companion.generating = false);
+                return;
+            }
+            long turnGeneration = generation;
+            plugin.brain().queue().submit(() -> client.chatPlain(messages)).whenComplete((raw, error) ->
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        if (live.get(companion.record.companionId()) != companion) {
+                            companion.generating = false;
+                            return;
+                        }
+                        Player online = Bukkit.getPlayer(playerId);
+                        if (online == null) {
+                            companion.generating = false;
+                            return;
+                        }
+                        String reply;
+                        if (error != null || raw == null || raw.isBlank()) {
+                            reply = settings.fallbackLine();
+                        } else {
+                            reply = plugin.promptGuard() == null ? raw.trim() : plugin.promptGuard().filterOutput(raw.trim());
+                        }
+                        if (reply.isBlank()) {
+                            reply = settings.fallbackLine();
+                        }
+                        if (mind != null) {
+                            String spoken = reply;
+                            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                                mind.recordTurn(companionId, playerId, npcId, "assistant", spoken, turnGeneration);
+                                mind.afterExchange(companionId, playerId, text, spoken, turnGeneration);
+                                Bukkit.getScheduler().runTask(plugin, () -> {
+                                    companion.generating = false;
+                                    if (live.get(companion.record.companionId()) != companion) {
+                                        return;
+                                    }
+                                    Player speaker = Bukkit.getPlayer(playerId);
+                                    if (speaker != null) {
+                                        speak(companion, speaker, spoken);
+                                    }
+                                });
+                            });
+                            return;
+                        }
+                        companion.memory.append(npcId, playerId, "assistant", reply);
+                        companion.generating = false;
+                        speak(companion, online, reply);
+                    }));
+        });
     }
 
     private void speak(LiveCompanion companion, Player player, String message) {
@@ -616,13 +712,24 @@ public final class CompanionService {
         return CompanionChat.canHear(owner, settings.nearbyPlayersCanTalk(), sameWorld, distance, settings.chatRadius());
     }
 
+    private LiveCompanion nearestAny(Player player) {
+        if (player == null) {
+            return null;
+        }
+        return nearest(player, live.values());
+    }
+
     private LiveCompanion nearestOwned(Player player) {
         if (player == null) {
             return null;
         }
+        return nearest(player, ownedLive(player.getUniqueId()));
+    }
+
+    private LiveCompanion nearest(Player player, Iterable<LiveCompanion> companions) {
         LiveCompanion closest = null;
         double best = Double.MAX_VALUE;
-        for (LiveCompanion companion : ownedLive(player.getUniqueId())) {
+        for (LiveCompanion companion : companions) {
             NPC npc = companion.npc();
             if (npc == null || !npc.isSpawned() || npc.getEntity() == null) {
                 if (closest == null) {
@@ -694,6 +801,11 @@ public final class CompanionService {
         companion.follow = new NpcFollowRuntime(new FollowHost(companion), followTuning());
         companion.memory = new CompanionMemory(settings.maxHistoryTurns());
         companion.tickets = new CompanionTickets(plugin);
+        if (mind != null) {
+            UUID companionId = record.companionId();
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () ->
+                    mind.ensurePersonality(companionId, settings.personality(), personalityRaw()));
+        }
         return companion;
     }
 
@@ -826,6 +938,94 @@ public final class CompanionService {
         return "You are a helpful, friendly adventuring companion. Stay in character and speak briefly.";
     }
 
+    public String personalityRaw() {
+        if (plugin.personalities() != null && plugin.personalities().isBlocked(settings.personality())) {
+            return personalityText();
+        }
+        Path folder = plugin.personalities() == null ? null : plugin.personalities().folder();
+        if (folder != null) {
+            for (String extension : List.of(".md", ".txt")) {
+                Path file = folder.resolve(settings.personality() + extension);
+                if (Files.isRegularFile(file)) {
+                    try {
+                        return Files.readString(file);
+                    } catch (IOException ignored) {
+                        break;
+                    }
+                }
+            }
+        }
+        return personalityText();
+    }
+
+    public CompanionMindService mind() {
+        return mind;
+    }
+
+    public LiveCompanion ownedCompanion(Player player) {
+        return nearestOwned(player);
+    }
+
+    public LiveCompanion inspectableCompanion(Player player) {
+        LiveCompanion owned = nearestOwned(player);
+        if (owned != null) {
+            return owned;
+        }
+        if (player != null && (player.hasPermission("cit2ai.companion.admin") || player.hasPermission("cit2ai.admin"))) {
+            return nearestAny(player);
+        }
+        return null;
+    }
+
+    public UUID resolvePlayer(String nameOrUuid) {
+        if (nameOrUuid == null || nameOrUuid.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(nameOrUuid);
+        } catch (IllegalArgumentException ignored) {
+            Player online = Bukkit.getPlayerExact(nameOrUuid);
+            if (online != null) {
+                return online.getUniqueId();
+            }
+            return Bukkit.getOfflinePlayer(nameOrUuid).getUniqueId();
+        }
+    }
+
+    public String confirmKey(UUID actor, String action) {
+        return actor + ":" + action;
+    }
+
+    public boolean takeConfirm(UUID actor, String action) {
+        PendingConfirm pending = pendingConfirm.get(actor);
+        if (pending == null || !pending.action.equals(action) || pending.expiresAt < System.currentTimeMillis()) {
+            pendingConfirm.put(actor, new PendingConfirm(action, System.currentTimeMillis() + 20_000L));
+            return false;
+        }
+        pendingConfirm.remove(actor);
+        return true;
+    }
+
+    private OllamaClient mindChatClient() {
+        PluginSettings chat = plugin.settings().withOllama(
+                mindSettings == null ? settings.ollamaBaseUrl() : mindSettings.chatUrl(),
+                mindSettings == null ? settings.chatModel() : mindSettings.chatModel()
+        );
+        return new OllamaClient(chat);
+    }
+
+    private OllamaClient mindEmbedClient() {
+        PluginSettings embed = plugin.settings().withOllama(
+                mindSettings == null ? settings.ollamaBaseUrl() : mindSettings.embedUrl(),
+                mindSettings == null ? settings.chatModel() : mindSettings.chatModel(),
+                mindSettings == null ? "nomic-embed-text" : mindSettings.embedModel()
+        );
+        return new OllamaClient(embed);
+    }
+
+    private record PendingConfirm(String action, long expiresAt) {
+    }
+
     private String playerName(UUID ownerId) {
         Player online = Bukkit.getPlayer(ownerId);
         if (online != null) {
@@ -919,6 +1119,14 @@ public final class CompanionService {
 
         public AvatarInventoryService inventory() {
             return inventory;
+        }
+
+        public UUID companionId() {
+            return record.companionId();
+        }
+
+        public UUID ownerId() {
+            return record.ownerId();
         }
     }
 

@@ -168,6 +168,10 @@ The plugin never runs console commands and never grants items or money.
 | `/cit2ai companion rename <name>` | Rename your nearest companion. |
 | `/cit2ai companion list` | List persisted companions. Admin only. |
 | `/cit2ai companion give\|take\|inventory\|equip\|unequip` | Same inventory and equipment actions as the avatar, for your companion. |
+| `/cit2ai companion memory [player]` | Show the companion's starter personality, traits, relationship, and top memories. |
+| `/cit2ai companion forget <player\|all>` | Clear companion memory for one player or every player. Asks for confirmation. |
+| `/cit2ai companion traits` | Show the companion's current traits and manner. |
+| `/cit2ai companion reset` | Admin: return the companion to the current personality file starter. |
 | `/cit2ai delaymsg [npc]` | Show NPC, personality, and resolved delay messages |
 | `/cit2ai delaymsg <npc> <message>` | Set the NPC considering override |
 | `/cit2ai delaymsg <npc> add [considering\|thinking\|fallback] <message>` | Append an NPC delay line |
@@ -199,7 +203,7 @@ Tab completion includes subcommands and personality filenames.
 | `cit2ai.avatar.equip` | true | Ask the avatar to wear or hold items from its inventory |
 | `cit2ai.companion.use` | true | Summon, talk with, and manage your AI companion |
 | `cit2ai.companion.take` | false | Take items from a companion you do not own |
-| `cit2ai.companion.admin` | op | List companions |
+| `cit2ai.companion.admin` | op | List companions, inspect any companion memory, and reset a companion to its personality file |
 | `cit2ai.admin.trust` | op | Trust personality file hashes |
 | `cit2ai.admin.notify` | op | Receive alerts when a personality is refused or its hash changes |
 
@@ -292,6 +296,14 @@ Tab completion includes subcommands and personality filenames.
 | `companion.nearby-players` | `true` | Whether players other than the owner may talk to a companion |
 | `companion.ollama.base-url` | empty | Optional Ollama URL override; blank uses `ollama.base-url` |
 | `companion.ollama.chat-model` | empty | Optional chat model override; blank uses `ollama.chat-model` |
+| `companion.memory.enabled` | `true` | Persist per-player turns and retrieve episodic memories |
+| `companion.memory.embed-model` | `nomic-embed-text` | Embedding model for companion memories |
+| `companion.memory.top-k` | `5` | Memories injected into each reply |
+| `companion.memory.max-memories` | `80` | Cap per companion and player |
+| `companion.memory.idle-timeout-seconds` | `90` | Idle time before a session is reflected |
+| `companion.memory.reflection-interval-seconds` | `300` | Minimum time between reflections for one pair |
+| `companion.personality-traits.enabled` | `true` | Let traits drift from the personality-file starter |
+| `companion.personality-traits.max-step` | `0.04` | Maximum trait change per reflection |
 
 Example MySQL settings for a shared `minecraft` database:
 
@@ -323,7 +335,7 @@ Full setup, command, REST, camera, and verification notes are in [docs/avatar-ca
 
 ## AI companion
 
-A companion is a player-owned Citizens NPC with the `cit2aicompanion` trait. It follows its owner with the same follow stance, stall recovery, and catch-up teleport as the avatar, including across worlds. Addressed chat is answered by Ollama with `plugins/cit2ai/personalities/companion.md` and a short conversation history. Inventory and equipment reuse the avatar inventory service. Commands, persistence, and config are in [docs/companion.md](docs/companion.md).
+A companion is a player-owned Citizens NPC with the `cit2aicompanion` trait. It follows its owner with the same follow stance, stall recovery, and catch-up teleport as the avatar, including across worlds. Addressed chat is answered by Ollama with the companion personality file, `plugins/cit2ai/personalities/companion.md` by default. That file stays the starter character and is always the prompt anchor. Recent turns, episodic memories, relationship notes, and slowly drifting traits are stored per companion and player and layered on top of the file. Editing the file still changes the base character and re-derives the starter traits. A memory and trait reset returns the companion to that file-defined starter. Inventory and equipment reuse the avatar inventory service. Commands, persistence, and config are in [docs/companion.md](docs/companion.md).
 
 ## Other plugins
 

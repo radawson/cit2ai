@@ -236,12 +236,17 @@ public final class PluginSettings {
     }
 
     public PluginSettings withOllama(String baseUrl, String model) {
+        return withOllama(baseUrl, model, embeddingModel);
+    }
+
+    public PluginSettings withOllama(String baseUrl, String model, String embedModel) {
         String url = baseUrl == null || baseUrl.isBlank() ? ollamaBaseUrl : trimSlash(baseUrl);
         String chat = model == null || model.isBlank() ? chatModel : model.trim();
+        String embed = embedModel == null || embedModel.isBlank() ? embeddingModel : embedModel.trim();
         return new PluginSettings(
                 url,
                 chat,
-                embeddingModel,
+                embed,
                 think,
                 connectTimeoutMs,
                 requestTimeoutMs,

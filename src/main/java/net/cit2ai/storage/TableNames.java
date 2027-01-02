@@ -25,4 +25,9 @@ public final class TableNames {
     public String avatarInventory() { return prefix + "avatar_inventory"; }
     public String companionState() { return prefix + "companion_state"; }
     public String companionInventory() { return prefix + "companion_inventory"; }
+    public String companionTurns() { return prefix + "companion_turns"; }
+    public String companionEpisodes() { return prefix + "companion_episodes"; }
+    public String companionRelationships() { return prefix + "companion_relationships"; }
+    public String companionPersonality() { return prefix + "companion_personality"; }
+    public String companionMindJobs() { return prefix + "companion_mind_jobs"; }
 }

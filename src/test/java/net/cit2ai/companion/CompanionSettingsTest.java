@@ -41,4 +41,13 @@ class CompanionSettingsTest {
         assertEquals(12.0, settings.chatRadius());
         assertTrue(settings.overridesOllama(TestSettings.create("http://10.10.15.145:11434")));
     }
+
+    @Test
+    void nestedPersonalityMapStillSelectsTheFileStem() {
+        YamlConfiguration config = new YamlConfiguration();
+        config.set("companion.personality.file", "scout");
+        config.set("companion.personality.enabled", true);
+        CompanionSettings settings = CompanionSettings.from(config, TestSettings.create("http://10.10.15.145:11434"));
+        assertEquals("scout", settings.personality());
+    }
 }

@@ -36,6 +36,7 @@ class OllamaClientTest {
                     """);
         });
         server.createContext("/api/embeddings", exchange -> write(exchange, 200, "{\"embedding\":[0.1,0.2,0.3]}"));
+        server.createContext("/api/embed", exchange -> write(exchange, 200, "{\"embeddings\":[[0.4,0.5,0.6]]}"));
         server.createContext("/api/ps", exchange -> write(exchange, 200, """
                 {"models":[{"name":"qwen3:14b","model":"qwen3:14b"}]}
                 """));
@@ -64,6 +65,9 @@ class OllamaClientTest {
         float[] embedding = client.embed("forge").get(3, TimeUnit.SECONDS);
         assertEquals(3, embedding.length);
         assertEquals(0.2f, embedding[1], 0.0001);
+        float[] modern = client.embedModern("forge").get(3, TimeUnit.SECONDS);
+        assertEquals(3, modern.length);
+        assertEquals(0.5f, modern[1], 0.0001);
         assertTrue(client.ping().get(3, TimeUnit.SECONDS));
         assertTrue(client.chatModelLoaded().get(3, TimeUnit.SECONDS));
         client.warmupChatModel().get(3, TimeUnit.SECONDS);
