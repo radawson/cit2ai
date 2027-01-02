@@ -38,4 +38,19 @@ class TraitDeriverTest {
         assertEquals(0.20, TraitSet.seeded(TraitDeriver.starter(first, specs), 0.04).get("warmth"), 0.0001);
         assertTrue(TraitSet.seeded(TraitDeriver.starter(edited, specs), 0.04).get("warmth") > 0.50);
     }
+
+    @Test
+    void partialFrontMatterKeepsProseDerivedTraits() {
+        String raw = """
+                ---
+                traits:
+                  boldness: 0.80
+                ---
+                You are a warm, friendly, helpful companion.
+                """;
+        List<TraitSpec> specs = CompanionMindSettings.defaultTraits(0.05, 0.95);
+        TraitSet traits = TraitSet.seeded(TraitDeriver.starter(raw, specs), 0.04);
+        assertEquals(0.80, traits.get("boldness"), 0.0001);
+        assertTrue(traits.get("warmth") > 0.50);
+    }
 }

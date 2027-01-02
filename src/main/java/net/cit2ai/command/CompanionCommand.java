@@ -105,10 +105,10 @@ public final class CompanionCommand {
 
     private boolean memory(Player player, String[] args) {
         CompanionService companions = plugin.companions();
-        CompanionService.LiveCompanion companion = companions.ownedCompanion(player);
+        CompanionService.LiveCompanion companion = companions.inspectableCompanion(player);
         boolean admin = player.hasPermission("cit2ai.companion.admin") || player.hasPermission("cit2ai.admin");
-        if (companion == null && !admin) {
-            player.sendMessage("You do not have a companion.");
+        if (companion == null) {
+            player.sendMessage(admin ? "No companion is nearby to inspect." : "You do not have a companion.");
             return true;
         }
         if (companions.mind() == null) {
@@ -128,10 +128,6 @@ public final class CompanionCommand {
             }
             subject = resolved;
         }
-        if (companion == null) {
-            player.sendMessage("You do not have a companion.");
-            return true;
-        }
         UUID companionId = companion.companionId();
         UUID playerId = subject;
         plugin.replyAsync(player, () -> companions.mind().describe(
@@ -149,10 +145,10 @@ public final class CompanionCommand {
             return true;
         }
         CompanionService companions = plugin.companions();
-        CompanionService.LiveCompanion companion = companions.ownedCompanion(player);
+        CompanionService.LiveCompanion companion = companions.inspectableCompanion(player);
         boolean admin = player.hasPermission("cit2ai.companion.admin") || player.hasPermission("cit2ai.admin");
         if (companion == null) {
-            player.sendMessage("You do not have a companion.");
+            player.sendMessage(admin ? "No companion is nearby." : "You do not have a companion.");
             return true;
         }
         if (companions.mind() == null) {
@@ -232,9 +228,9 @@ public final class CompanionCommand {
             return true;
         }
         CompanionService companions = plugin.companions();
-        CompanionService.LiveCompanion companion = companions.ownedCompanion(player);
+        CompanionService.LiveCompanion companion = companions.inspectableCompanion(player);
         if (companion == null) {
-            sender.sendMessage("You do not have a companion.");
+            sender.sendMessage("No companion is nearby to reset.");
             return true;
         }
         if (companions.mind() == null) {

@@ -569,12 +569,14 @@ public final class CompanionService {
         OllamaClient client = overrideClient == null ? plugin.brain().client() : overrideClient;
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             List<OllamaClient.ChatMessage> messages;
+            long generation = 0L;
             try {
                 if (mind != null) {
                     CompanionMindService.ReplyContext context = mind.prepare(
                             companionId, playerId, text, personalityName, personalityRaw
                     );
-                    mind.recordTurn(companionId, playerId, npcId, "user", text);
+                    generation = context.generation();
+                    mind.recordTurn(companionId, playerId, npcId, "user", text, generation);
                     messages = CompanionPrompt.build(
                             companionName,
                             ownerName,
@@ -604,14 +606,16 @@ public final class CompanionService {
                 Bukkit.getScheduler().runTask(plugin, () -> companion.generating = false);
                 return;
             }
+            long turnGeneration = generation;
             plugin.brain().queue().submit(() -> client.chatPlain(messages)).whenComplete((raw, error) ->
                     Bukkit.getScheduler().runTask(plugin, () -> {
-                        companion.generating = false;
                         if (live.get(companion.record.companionId()) != companion) {
+                            companion.generating = false;
                             return;
                         }
                         Player online = Bukkit.getPlayer(playerId);
                         if (online == null) {
+                            companion.generating = false;
                             return;
                         }
                         String reply;
@@ -626,12 +630,23 @@ public final class CompanionService {
                         if (mind != null) {
                             String spoken = reply;
                             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                                mind.recordTurn(companionId, playerId, npcId, "assistant", spoken);
-                                mind.afterExchange(companionId, playerId, text, spoken);
+                                mind.recordTurn(companionId, playerId, npcId, "assistant", spoken, turnGeneration);
+                                mind.afterExchange(companionId, playerId, text, spoken, turnGeneration);
+                                Bukkit.getScheduler().runTask(plugin, () -> {
+                                    companion.generating = false;
+                                    if (live.get(companion.record.companionId()) != companion) {
+                                        return;
+                                    }
+                                    Player speaker = Bukkit.getPlayer(playerId);
+                                    if (speaker != null) {
+                                        speak(companion, speaker, spoken);
+                                    }
+                                });
                             });
-                        } else {
-                            companion.memory.append(npcId, playerId, "assistant", reply);
+                            return;
                         }
+                        companion.memory.append(npcId, playerId, "assistant", reply);
+                        companion.generating = false;
                         speak(companion, online, reply);
                     }));
         });
@@ -697,13 +712,24 @@ public final class CompanionService {
         return CompanionChat.canHear(owner, settings.nearbyPlayersCanTalk(), sameWorld, distance, settings.chatRadius());
     }
 
+    private LiveCompanion nearestAny(Player player) {
+        if (player == null) {
+            return null;
+        }
+        return nearest(player, live.values());
+    }
+
     private LiveCompanion nearestOwned(Player player) {
         if (player == null) {
             return null;
         }
+        return nearest(player, ownedLive(player.getUniqueId()));
+    }
+
+    private LiveCompanion nearest(Player player, Iterable<LiveCompanion> companions) {
         LiveCompanion closest = null;
         double best = Double.MAX_VALUE;
-        for (LiveCompanion companion : ownedLive(player.getUniqueId())) {
+        for (LiveCompanion companion : companions) {
             NPC npc = companion.npc();
             if (npc == null || !npc.isSpawned() || npc.getEntity() == null) {
                 if (closest == null) {
@@ -938,6 +964,17 @@ public final class CompanionService {
 
     public LiveCompanion ownedCompanion(Player player) {
         return nearestOwned(player);
+    }
+
+    public LiveCompanion inspectableCompanion(Player player) {
+        LiveCompanion owned = nearestOwned(player);
+        if (owned != null) {
+            return owned;
+        }
+        if (player != null && (player.hasPermission("cit2ai.companion.admin") || player.hasPermission("cit2ai.admin"))) {
+            return nearestAny(player);
+        }
+        return null;
     }
 
     public UUID resolvePlayer(String nameOrUuid) {

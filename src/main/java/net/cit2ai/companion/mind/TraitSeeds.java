@@ -14,9 +14,10 @@ public final class TraitSeeds {
 
     public static Map<String, Double> fromPersonality(String raw, List<TraitSpec> specs) {
         Map<String, Double> seeds = new LinkedHashMap<>();
+        Map<String, Boolean> known = new LinkedHashMap<>();
         if (specs != null) {
             for (TraitSpec spec : specs) {
-                seeds.put(spec.name(), spec.seed());
+                known.put(spec.name(), Boolean.TRUE);
             }
         }
         String yaml = frontMatter(raw);
@@ -40,7 +41,7 @@ public final class TraitSeeds {
             int colon = line.indexOf(':');
             String name = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
             String value = unquote(line.substring(colon + 1).trim());
-            if (name.isBlank() || value.isBlank() || !seeds.containsKey(name)) {
+            if (name.isBlank() || value.isBlank() || !known.containsKey(name)) {
                 continue;
             }
             try {

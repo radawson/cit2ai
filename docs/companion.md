@@ -15,8 +15,8 @@ The companion is a second Citizens player-type NPC, separate from the externally
 | `/cit2ai companion inventory` | owner | List your companion inventory, or open a read-only view. |
 | `/cit2ai companion equip <item name\|slot> [hand\|offhand\|head\|chest\|legs\|feet]` | owner | Wear or hold an item from your companion inventory. |
 | `/cit2ai companion unequip <slot>` | owner | Return worn or held equipment to your companion inventory. |
-| `/cit2ai companion memory [player]` | owner, or `cit2ai.companion.admin` | Show starter personality, traits, relationship, and top memories for you or another player. |
-| `/cit2ai companion forget <player\|all>` | owner, or `cit2ai.companion.admin` | Clear memory for one player or every player. Run the same command again with `confirm`. |
+| `/cit2ai companion memory [player]` | owner, or `cit2ai.companion.admin` | Show starter personality, traits, relationship, and top memories for you or another player. Admins inspect the nearest companion. |
+| `/cit2ai companion forget <player\|all>` | owner, or `cit2ai.companion.admin` | Clear memory for one player or every player on the nearest owned companion, or the nearest companion for an admin. Run the same command again with `confirm`. |
 | `/cit2ai companion traits` | owner | Show current traits and the generated manner. |
 | `/cit2ai companion reset` | `cit2ai.companion.admin` | Clear memories and restore traits from the current personality file. Asks for `confirm`. |
 

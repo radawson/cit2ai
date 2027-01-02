@@ -65,4 +65,36 @@ class CompanionMindServiceTest {
             assertEquals(List.of(), store.listEpisodes(companion, player));
         }
     }
+
+    @Test
+    void forgetAndResetIgnoreInFlightTurnsFromThePreviousGeneration() {
+        DatabaseSettings settings = DatabaseSettings.sqlite("mind-generation.db", "cit2ai_");
+        UUID companion = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        UUID npc = UUID.randomUUID();
+        CompanionMindSettings mindSettings = CompanionMindSettings.defaults();
+        try (DatabasePool pool = DatabasePool.open(settings, tempDir)) {
+            SchemaInstaller.install(pool);
+            CompanionMindStore store = new CompanionMindStore(pool);
+            CompanionMindService mind = new CompanionMindService(
+                    store,
+                    mindSettings,
+                    null,
+                    null,
+                    null,
+                    Logger.getAnonymousLogger()
+            );
+            long generation = mind.generation(companion, player);
+            mind.recordTurn(companion, player, npc, "user", "hello", generation);
+            mind.forget(companion, player);
+            mind.recordTurn(companion, player, npc, "assistant", "stale reply", generation);
+            assertTrue(store.recentTurns(companion, player, 4).isEmpty());
+
+            long next = mind.generation(companion, player);
+            mind.recordTurn(companion, player, npc, "user", "again", next);
+            mind.resetToStarter(companion, "companion", "You are a helpful trail companion.");
+            mind.recordTurn(companion, player, npc, "assistant", "also stale", next);
+            assertTrue(store.recentTurns(companion, player, 4).isEmpty());
+        }
+    }
 }
